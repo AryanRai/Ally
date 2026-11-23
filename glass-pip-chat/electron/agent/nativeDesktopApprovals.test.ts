@@ -5,6 +5,8 @@ import { desktopInteraction } from './desktopApprovals';
 import { InteractionBroker } from '../devices/interactions';
 import type { CodexDesktopClient } from './codexDesktop';
 
+vi.mock('../window.js', () => ({ getWindow: () => null }));
+
 const id = 'external-session-1234';
 const request = { id: 42, method: 'item/commandExecution/requestApproval', params: { threadId: id, turnId: 'turn-1', reason: 'Inspect timing', command: 'local diagnostic', availableDecisions: ['accept','decline','cancel'] } };
 const state = (requests: any[] = [request]) => ({ id, requests, turns: [] });

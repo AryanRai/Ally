@@ -15,6 +15,9 @@ const THUMB = { width: 192, height: 108 };
 /** Snapshots use the display's real pixels (OCR needs them), capped for file size. */
 const SNAPSHOT_MAX_WIDTH = 2560;
 const KEEP_SNAPSHOTS = 40;
+/** At most one snapshot+OCR per cooldown window, regardless of who asks. */
+const SNAPSHOT_COOLDOWN_MS = 8000;
+let lastSnapshotAt = 0;
 
 export interface ScreenObserverOptions {
   /** Thumbnail poll interval */
@@ -115,6 +118,8 @@ export class ScreenObserver {
   }
 
   private async snapshot(reason: 'content' | 'manual', change: number): Promise<Extract<Observation, { kind: 'screen.snapshot' }> | null> {
+    if (Date.now() - lastSnapshotAt < SNAPSHOT_COOLDOWN_MS) return null;
+    lastSnapshotAt = Date.now();
     try {
       const display = this.displayFor();
       const ratio = display.size.height / display.size.width;
@@ -122,7 +127,7 @@ export class ScreenObserver {
       const image = await this.grab(width, Math.round(width * ratio));
       if (!image) return null;
       const file = path.join(this.dir, `screen-${Date.now()}.png`);
-      fs.writeFileSync(file, image.toPNG());
+      await fs.promises.writeFile(file, image.toPNG());
       this.prune();
       const size = image.getSize();
       const snap = { ...now(), kind: 'screen.snapshot' as const, display: String(display.id), path: file, width: size.width, height: size.height };

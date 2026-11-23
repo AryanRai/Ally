@@ -1,3 +1,4 @@
+import { getWindow } from '../window.js';
 import { hiddenConversation } from './codexDiscovery.js';
 import { reconcileNativeUnread } from './codexUnread.js';
 import { listRunningSessions, isManagedSessionRunning } from './runningSessions.js';
@@ -15,6 +16,11 @@ export function startUnreadTracking() {
     return match ? [[key, { provider: match[1] as AgentSessionSummary['provider'], id: match[2], title: '', updatedAt: 0 }]] : [];
   }));
   const poll = async () => {
+    const w = getWindow();
+    if (w && !w.isVisible()) {
+      if (!stopped) timer = setTimeout(poll, 30_000);
+      return;
+    }
     try {
       const running = await listRunningSessions();
       if (stopped) return;
@@ -34,7 +40,7 @@ export function startUnreadTracking() {
         } catch { /* Retain candidate and retry after connection recovers. */ }
       }
     } catch { /* Poll failure is not completion. */ }
-    if (!stopped) timer = setTimeout(poll, 5000);
+    if (!stopped) timer = setTimeout(poll, 30_000);
   };
   void poll();
   return () => { stopped = true; clearTimeout(timer); pending.clear(); };

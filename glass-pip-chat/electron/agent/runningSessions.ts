@@ -126,7 +126,7 @@ async function nativeActivity(id: string) {
 let cached: { at: number; sessions: AgentSessionSummary[] } | undefined;
 let pending: Promise<AgentSessionSummary[]> | undefined;
 export async function listRunningSessions(): Promise<AgentSessionSummary[]> {
-  if (!cached || Date.now() - cached.at > 4000) {
+  if (!cached || Date.now() - cached.at > 30_000) {
     pending ??= scanRunningSessions(undefined, Date.now(), rows => {
       for (const row of rows) recentActivity.set(`${row.provider}:${row.id}`, row);
       for (const [key, row] of recentActivity) if (Date.now() - row.updatedAt > 30 * 60_000) recentActivity.delete(key);

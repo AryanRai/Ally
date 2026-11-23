@@ -1,7 +1,7 @@
 // Shake-to-summon: rapid side-to-side cursor motion opens Circle to Ask (like ChromeOS).
 import { screen } from 'electron';
 
-const SAMPLE_MS = 16;
+const SAMPLE_MS = 40;
 const MIN_SWING_PX = 100;     // each swing must travel at least this far (normal mousing rarely does)
 const REVERSALS_NEEDED = 6;   // direction changes within the window
 const WINDOW_MS = 800;
@@ -44,7 +44,11 @@ export function createShakeDetector(onShake: () => void) {
 export function startShakeDetection(onShake: () => void): void {
   stopShakeDetection();
   const feed = createShakeDetector(onShake);
-  timer = setInterval(() => feed(screen.getCursorScreenPoint().x, Date.now()), SAMPLE_MS);
+  // Deliberately not gated on window visibility: shaking is how you summon
+  // Ally while it is hidden, so the detector must keep sampling.
+  timer = setInterval(() => {
+    feed(screen.getCursorScreenPoint().x, Date.now());
+  }, SAMPLE_MS);
 }
 
 export function stopShakeDetection(): void {
