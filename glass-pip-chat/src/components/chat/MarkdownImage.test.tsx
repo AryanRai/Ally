@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import CompactMarkdown from './CompactMarkdown';
 import { MessageResponse } from '../ai-elements/message';
+// Pre-warm the lazily loaded markdown chunk so the expanded test isn't
+// racing its (heavy) module load.
+beforeAll(() => import('../ai-elements/streamdown-response'));
 const source = 'C:/Users/buzza/AppData/Local/Temp/portfolio-refresh/portfolio-live.jpg';
 describe('local Markdown previews', () => {
   it('keeps native chat usable when its partial bridge has no localImage function', async () => {

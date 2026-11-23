@@ -7,13 +7,13 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
-import { code } from "@streamdown/code";
-import { math } from "@streamdown/math";
 import { BrainIcon, ChevronDownIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import {
   createContext,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -21,7 +21,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { Streamdown } from "streamdown";
 
 import { Shimmer } from "./shimmer";
 
@@ -202,7 +201,11 @@ export type ReasoningContentProps = ComponentProps<
   children: string;
 };
 
-const streamdownPlugins = { code, math };
+// Shares the lazily loaded markdown chunk with MessageResponse so shiki and
+// katex stay out of the startup path.
+const LazyStreamdownThinking = lazy(() =>
+  import("./streamdown-response").then(m => ({ default: m.StreamdownThinking }))
+);
 
 export const ReasoningContent = memo(
   ({ className, children, ...props }: ReasoningContentProps) => (
@@ -214,7 +217,9 @@ export const ReasoningContent = memo(
       )}
       {...props}
     >
-      <Streamdown plugins={streamdownPlugins}>{children}</Streamdown>
+      <Suspense fallback={<div className="whitespace-pre-wrap">{children}</div>}>
+        <LazyStreamdownThinking>{children}</LazyStreamdownThinking>
+      </Suspense>
     </CollapsibleContent>
   )
 );

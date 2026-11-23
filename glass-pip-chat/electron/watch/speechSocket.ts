@@ -1,6 +1,6 @@
 import type { Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
-import { recognizeLive, synthesizeLive, type Recognition } from '../speech/streaming.js';
+import type { Recognition } from '../speech/streaming.js';
 import { speechSettings } from '../speech/settings.js';
 
 /** Only microphone/audio transport. It cannot send messages or make agent decisions. */
@@ -20,13 +20,16 @@ export function attachSpeechSocket(server: Server, authorize: (header?: string) 
     const timer = setTimeout(() => ws.close(1000, 'Speech session ended'), 90_000);
     ws.on('close', () => { clearTimeout(timer); recognition?.cancel(); controller.abort(); });
     ws.on('error', () => ws.close());
-    ws.on('message', (data, binary) => {
+    ws.on('message', async (data, binary) => {
       try {
         if (binary) { if (!recognition) throw new Error('Start recording first.'); recognition.write(Buffer.from(data as Buffer)); return; }
         const request = JSON.parse(data.toString());
         if (request.type === 'end') { recognition?.end(); return; }
         if (started) throw new Error('One speech operation per connection.');
         started = true;
+        // The Google speech stack pulls in gRPC; load it only when a device
+        // actually starts a speech operation, not at app startup.
+        const { recognizeLive, synthesizeLive } = await import('../speech/streaming.js');
         if (request.type === 'listen') {
           recognition = recognizeLive(speechSettings(), event => { send(event); if (event.type === 'complete' || event.type === 'error') ws.close(); });
           send({ type: 'ready' });

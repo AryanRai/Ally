@@ -2,11 +2,7 @@
 import { app, BrowserWindow, globalShortcut } from 'electron';
 import { createTray, createWindow, getWindow, registerWindowIpc } from './window.js';
 import { registerContextIpc, stopClipboardMonitoring } from './ipc/context.js';
-import { registerSpeechIpc } from './ipc/speech.js';
-import { registerLiveSpeechIpc } from './speech/liveIpc.js';
 import { registerReplyNotifications } from './notifications.js';
-import { registerPerceptionIpc } from './perception/ipc.js';
-import { registerChatsMcp } from './chatsMcp/index.js';
 import { registerCursorIpc, stopCursorWatch } from './ipc/cursor.js';
 import { registerAgentIpc } from './agent/ipc.js';
 import { registerCircleIpc, startCircle } from './capture/circle.js';
@@ -45,11 +41,7 @@ function registerShortcuts(): void {
 
 registerWindowIpc();
 registerContextIpc();
-registerSpeechIpc();
-registerLiveSpeechIpc();
 registerReplyNotifications();
-registerPerceptionIpc(getWindow);
-registerChatsMcp(getWindow);
 registerCursorIpc();
 registerCircleIpc();
 registerVisualTutorIpc(getWindow);
@@ -68,6 +60,13 @@ app.whenReady().then(async () => {
   if (surfaceWindow) registerSurfaceCoordinator(surfaceWindow);
   createTray();
   registerShortcuts();
+  // Speech (Google gRPC stack), perception and the chats MCP (which warms an
+  // index by loading transcripts) are heavy and not needed for first paint.
+  // Register them only once the window is up so they never block startup.
+  void import('./ipc/speech.js').then(m => m.registerSpeechIpc());
+  void import('./speech/liveIpc.js').then(m => m.registerLiveSpeechIpc());
+  void import('./perception/ipc.js').then(m => m.registerPerceptionIpc(getWindow));
+  void import('./chatsMcp/index.js').then(m => m.registerChatsMcp(getWindow));
 });
 
 app.on('window-all-closed', () => {

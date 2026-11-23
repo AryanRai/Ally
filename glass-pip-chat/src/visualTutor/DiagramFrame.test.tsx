@@ -36,6 +36,8 @@ it('resolves only attached raster assets and keeps the card isolated', () => {
   expect(doc).toContain('<circle'); expect(doc).toContain('type="range"'); expect(doc).toContain("connect-src 'none'");
 });
 it('bundles optional runtimes ahead of user code without relaxing the iframe boundary', async () => {
+  // Loading the runtimes cold-builds three.js via esbuild and reads the
+  // bundled mermaid; both easily exceed the default 5s on a laptop.
   const three = await loadDiagramRuntime('three'), mermaid = await loadDiagramRuntime('mermaid');
   expect(three).toContain('OrbitControls');
   expect(mermaid).toContain('mermaid');
@@ -45,4 +47,4 @@ it('bundles optional runtimes ahead of user code without relaxing the iframe bou
   expect(graph).toContain("securityLevel:'strict'"); expect(graph).toContain("querySelector:'.mermaid'");
   expect(DIAGRAM_CSP).toContain("connect-src 'none'"); expect(DIAGRAM_CSP).not.toContain('unsafe-eval');
   expect(diagramDocument('<svg/>')).not.toContain('OrbitControls');
-});
+}, 30_000);

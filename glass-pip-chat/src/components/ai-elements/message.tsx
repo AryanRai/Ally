@@ -1,8 +1,7 @@
 "use client";
-import MarkdownImage, { chatUrlTransform, remarkLocalImages } from '@/components/chat/MarkdownImage';
-import { defaultRemarkPlugins, defaultComponents } from 'streamdown';
-
-import { Button } from "@/components/ui/button";
+import {
+  Button,
+} from "@/components/ui/button";
 import {
   ButtonGroup,
   ButtonGroupText,
@@ -14,25 +13,21 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { code } from "@streamdown/code";
-import { createMathPlugin } from "@streamdown/math";
-const math = createMathPlugin({ singleDollarTextMath: true });
-import { mathMarkdown } from '@/lib/mathMarkdown';
-import 'katex/dist/katex.min.css';
-import ChatLink, { documentPrefix, visualizationPrefix } from '@/components/chat/ChatLink';
 import type { UIMessage } from "ai";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactElement } from "react";
 import {
   createContext,
+  lazy,
   memo,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
 } from "react";
-import { Streamdown } from "streamdown";
+import type { Streamdown } from "streamdown";
 
 export type MessageProps = HTMLAttributes<HTMLDivElement> & {
   from: UIMessage["role"];
@@ -325,24 +320,31 @@ export const MessageBranchPage = ({
 
 export type MessageResponseProps = ComponentProps<typeof Streamdown>;
 
-// Code highlighting + math; mermaid/CJK plugins dropped to keep the overlay light
-const streamdownPlugins = { code, math };
-const chatRemarkPlugins = [...Object.values(defaultRemarkPlugins), remarkLocalImages];
+// The markdown stack (shiki highlighting, katex, remark/rehype) is the single
+// heaviest part of the renderer; load it on first use, showing the raw text
+// while the chunk arrives.
+const LazyStreamdownResponse = lazy(() => import('./streamdown-response'));
 
 export const MessageResponse = memo(
-  ({ className, children, ...props }: MessageResponseProps) => (
-    <Streamdown
-      className={cn(
-        "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
-        className
-      )}
-      plugins={streamdownPlugins}
-      remarkPlugins={chatRemarkPlugins}
-      urlTransform={chatUrlTransform}
-      components={{ a: props => (props.href?.startsWith(documentPrefix) || props.href?.startsWith(visualizationPrefix)) ? <ChatLink {...props} /> : <defaultComponents.a {...props} />, img: (props: Record<string, unknown> | { src?: string; alt?: string; title?: string }) => <MarkdownImage src={typeof props.src === 'string' ? props.src : undefined} alt={typeof props.alt === 'string' ? props.alt : undefined} title={typeof props.title === 'string' ? props.title : undefined} /> }}
-      {...props}
-    >{typeof children === 'string' ? mathMarkdown(children) : children}</Streamdown>
-  ),
+  ({ className, children, ...props }: MessageResponseProps) => {
+    const merged = cn(
+      "size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
+      className
+    );
+    return (
+      <Suspense
+        fallback={
+          <div className={cn(merged, "whitespace-pre-wrap")}>
+            {typeof children === 'string' ? children : null}
+          </div>
+        }
+      >
+        <LazyStreamdownResponse className={merged} {...props}>
+          {children}
+        </LazyStreamdownResponse>
+      </Suspense>
+    );
+  },
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
     nextProps.isAnimating === prevProps.isAnimating

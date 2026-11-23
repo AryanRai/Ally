@@ -234,8 +234,11 @@ async function startServer(): Promise<void> {
       setEndpoint({ token: saved.token, port });
       savePort(port);
       app.on('will-quit', () => server.close());
-      // Warm the index so the first search is quick
-      void index.refresh().catch(() => {});
+      // Warm the index so the first search is quick, but only after startup has
+      // settled: a full warm loads the transcript of every stale chat, which
+      // competes with app launch. Searches refresh a bounded slice on demand
+      // (refreshFor) so they are correct even before this completes.
+      setTimeout(() => { void index.refresh().catch(() => {}); }, 60_000).unref?.();
       return;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;

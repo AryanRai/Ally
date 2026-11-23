@@ -31,7 +31,6 @@ import { StudyNarration } from './narration.js';
 import { nativeSpeech } from '../speech/native.js';
 import { googleSpeech } from '../speech/google.js';
 import { speechSettings } from '../speech/settings.js';
-import { synthesizeCloudWav } from '../speech/streaming.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const captureDir = path.join(os.tmpdir(), 'ally-visual-tutor');
@@ -57,7 +56,17 @@ export function registerVisualTutorIpc(getMain: () => BrowserWindow | null): voi
   let mediaDisplay: Electron.Display | undefined;
   const playback = new StudyPlayback();
   const lesson = new StudyLesson();
-  const narration = new StudyNarration(words=>{const prefs=speechSettings();return prefs.cloud?(prefs.cloudProvider==='gemini'?synthesizeCloudWav(prefs,words,AbortSignal.timeout(40_000)):googleSpeech(words,prefs.voice)):nativeSpeech(words);});
+  const narration = new StudyNarration(async words => {
+    const prefs = speechSettings();
+    if (!prefs.cloud) return nativeSpeech(words);
+    // The Gemini cloud voice pulls in the Google speech stack (gRPC); load it
+    // only when narration is actually requested, not at app startup.
+    if (prefs.cloudProvider === 'gemini') {
+      const { synthesizeCloudWav } = await import('../speech/streaming.js');
+      return synthesizeCloudWav(prefs, words, AbortSignal.timeout(40_000));
+    }
+    return googleSpeech(words, prefs.voice);
+  });
   const fromMain = (event: IpcMainInvokeEvent) => {
     if (event.sender !== getMain()?.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error('Visual tutor must be opened from Ally');
   };
