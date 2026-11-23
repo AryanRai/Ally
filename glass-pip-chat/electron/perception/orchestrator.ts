@@ -138,9 +138,20 @@ export class TurnQueue {
     this.onTurn({ ...turn }, req, false);
 
     let settled = false;
+    // Streamed text arrives in bursts; re-sending the whole accumulated turn
+    // per token makes long replies O(n^2) in IPC and renderer work. Batch the
+    // intermediate updates; the done event always carries the full text.
+    let lastTextEmit = 0;
+    let textTimer: ReturnType<typeof setTimeout> | undefined;
+    const emitText = () => {
+      if (textTimer) { clearTimeout(textTimer); textTimer = undefined; }
+      lastTextEmit = Date.now();
+      this.onTurn({ ...turn }, req, false);
+    };
     const finish = (state: AgentTurnInfo['state'], error?: string) => {
       if (settled) return;
       settled = true;
+      if (textTimer) { clearTimeout(textTimer); textTimer = undefined; }
       clearTimeout(running.timer);
       Object.assign(turn, { state: running.cancelled && state !== 'error' ? 'cancelled' : state, error, endedAt: new Date().toISOString() });
       this.running = null;
@@ -152,7 +163,14 @@ export class TurnQueue {
     try {
       running.handle = await this.run({ prompt: req.prompt, images: req.images, readOnly: req.origin === 'proactive' }, ev => {
         if (settled) return;
-        if (ev.kind === 'text') { turn.text += ev.text; this.onTurn({ ...turn }, req, false); }
+        if (ev.kind === 'text') {
+          turn.text += ev.text;
+          if (!textTimer) {
+            const wait = 150 - (Date.now() - lastTextEmit);
+            if (wait <= 0) emitText();
+            else textTimer = setTimeout(() => { textTimer = undefined; if (!settled) emitText(); }, wait);
+          }
+        }
         else if (ev.kind === 'tool_start') { turn.tools.push(ev.name); this.onTurn({ ...turn }, req, false); }
         else if (ev.kind === 'done') finish(ev.isError ? 'error' : 'done', ev.isError ? ev.error : undefined);
       });
