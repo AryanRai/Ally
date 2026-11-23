@@ -1,6 +1,6 @@
 import { useDiscoveryReadStates } from '@/hooks/useUnreadChats';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { ChevronRight, Folder, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Play, Search, Square, SquarePen, Trash2 } from 'lucide-react';
 import ChatSearch, { desktopSearchChats, hasDesktopSearch, type ChatSearchHit, type SearchChats } from '@/components/ChatSearch';
 import {

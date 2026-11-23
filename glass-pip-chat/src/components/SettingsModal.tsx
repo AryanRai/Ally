@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { X, Sun, Moon, Keyboard } from 'lucide-react';
 import { cn } from '../lib/utils';
 import SpeechSettingsSection from './settings/SpeechSettingsSection';

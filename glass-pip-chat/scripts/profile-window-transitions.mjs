@@ -22,7 +22,7 @@ async function run() {
   fs.writeFileSync(path.join(fixture, 'index.html'), '<html class="dark"><body><div id="root"></div><script type="module" src="./main.tsx"></script></body></html>');
   fs.writeFileSync(path.join(fixture, 'main.tsx'), `
     import React,{useEffect,useState} from 'react';import{createRoot}from'react-dom/client';import{flushSync}from'react-dom';
-    import{motion,AnimatePresence}from'framer-motion';
+    import{motion,AnimatePresence}from'motion/react';
     import Chat from ${modulePath('src/components/chat/ChatMessage.tsx')};
     import Surface from ${modulePath('src/components/chat/ExpandedChatSurface.tsx')};
     import{useWindowSizing}from ${modulePath('src/hooks/useWindowSizing.ts')};
