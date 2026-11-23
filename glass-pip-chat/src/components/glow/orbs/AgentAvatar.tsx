@@ -149,6 +149,11 @@ const AgentAvatar = ({
     let shouldAnimate = animated && !motionQuery.matches;
 
     const draw = (time: number) => {
+      // Paused while hidden; the visibilitychange listener schedules us again.
+      if (document.hidden) {
+        rafRef.current = 0;
+        return;
+      }
       ctx.clearRect(0, 0, size, size);
 
       // Scale pulse — whole avatar breathes
@@ -254,6 +259,18 @@ const AgentAvatar = ({
 
     motionQuery.addEventListener("change", handleMotionChange);
 
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      } else if (shouldAnimate) {
+        if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+      } else {
+        draw(0); // static avatar: repaint the frame a hidden mount skipped
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
     if (shouldAnimate) {
       rafRef.current = requestAnimationFrame(draw);
     } else {
@@ -263,6 +280,7 @@ const AgentAvatar = ({
     return () => {
       cancelAnimationFrame(rafRef.current);
       motionQuery.removeEventListener("change", handleMotionChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [seed, size, animated]);
 

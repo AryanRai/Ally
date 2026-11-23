@@ -72,9 +72,12 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fade = useRef({ from: 0, to: active ? 1 : 0, start: 0, value: 0 });
+  // Restarts the draw loop below when the glow becomes active again.
+  const wake = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     fade.current = { from: fade.current.value, to: active ? 1 : 0, start: performance.now(), value: fade.current.value };
+    wake.current?.();
   }, [active]);
 
   const key = colors.join(',');
@@ -98,13 +101,22 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
     const reduced = prefersReducedMotion();
     let time = 0;
     let frame = 0;
+    let running = false;
+    // The aurora is pinned to the composer, so the rect only changes when the
+    // window does — measure once and on resize instead of every frame.
+    let rect = root.getBoundingClientRect();
+    const onResize = () => {
+      rect = root.getBoundingClientRect();
+    };
+    window.addEventListener('resize', onResize);
 
     const draw = (now: number) => {
+      running = false;
       const f = fade.current;
       const t = Math.min(1, (now - f.start) / (f.to ? FADE_IN_MS : FADE_OUT_MS));
       f.value = f.from + (f.to - f.from) * easeOutCubic(t);
 
-      const { width, height } = root.getBoundingClientRect();
+      const { width, height } = rect;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pw = Math.max(2, Math.round(width * dpr));
       const ph = Math.max(2, Math.round(height * dpr));
@@ -122,13 +134,27 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
         gl.uniform1f(uniform('iTime'), time);
         gl.uniform1f(uniform('uIntensity'), f.value * SETTINGS.intensity);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      } else if (!f.to) {
+        // Fully faded out: stop the loop until the next active transition.
+        return;
       }
+      running = true;
       frame = requestAnimationFrame(draw);
     };
+    // The [active] effect calls this when the glow turns back on.
+    wake.current = () => {
+      if (!running) {
+        running = true;
+        frame = requestAnimationFrame(draw);
+      }
+    };
+    running = true;
     frame = requestAnimationFrame(draw);
 
     return () => {
+      wake.current = null;
       cancelAnimationFrame(frame);
+      window.removeEventListener('resize', onResize);
       quad.dispose();
     };
   }, [key]);

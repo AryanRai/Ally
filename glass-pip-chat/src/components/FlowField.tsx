@@ -13,6 +13,8 @@ const MOTION: Record<FlowFieldState, { speed: number; glow: number }> = {
 
 const SPACING = 22;
 const EASE = 0.04; // how quickly speed/brightness follow a state change
+/** Idle repaints happen at most this often (the glow has faded to nothing). */
+const IDLE_FRAME_MS = 1000;
 
 /**
  * prxptn.com's background: a drifting field of short white strokes, kept faint
@@ -32,6 +34,8 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
     let t = 0;
     let speed = target.current.speed;
     let glow = target.current.glow;
+    let lastPaint = 0;
+    let running = false;
 
     const resize = () => {
       const { width, height } = canvas.getBoundingClientRect();
@@ -47,7 +51,11 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
     observer.observe(canvas);
     resize();
 
-    const draw = () => {
+    // jsdom has no matchMedia; full motion there.
+    const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let reduced = motionQuery?.matches ?? false;
+
+    const paint = (now: number) => {
       const w = canvas.width / devicePixelRatio;
       const h = canvas.height / devicePixelRatio;
       speed += (target.current.speed - speed) * EASE;
@@ -72,13 +80,63 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
           ctx.stroke();
         }
       }
-      t += speed;
-      frame = requestAnimationFrame(draw);
+      // Idle only repaints ~1/s, so advance by the frames that were skipped.
+      const skipped = Math.min((now - lastPaint) / (1000 / 60), 90);
+      t += speed * (lastPaint && now - lastPaint > 100 ? skipped : 1);
+      lastPaint = now;
     };
-    draw();
+
+    const schedule = () => {
+      running = true;
+      frame = requestAnimationFrame(tick);
+    };
+
+    const tick = (now: number) => {
+      running = false;
+      // Reduced motion keeps the single static frame painted below; hidden
+      // pauses the loop and visibilitychange schedules it again.
+      if (reduced || document.hidden) {
+        frame = 0;
+        return;
+      }
+      // Once the glow has faded out, only repaint once per second.
+      if (target.current.glow === 0 && glow < 0.01 && now - lastPaint < IDLE_FRAME_MS) {
+        schedule();
+        return;
+      }
+      paint(now);
+      schedule();
+    };
+
+    const onVisibility = () => {
+      if (reduced) return;
+      if (document.hidden) {
+        cancelAnimationFrame(frame);
+        running = false;
+      } else if (!running) {
+        schedule();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    const onMotion = () => {
+      reduced = motionQuery?.matches ?? false;
+      if (reduced) {
+        cancelAnimationFrame(frame);
+        running = false;
+      } else if (!running && !document.hidden) {
+        schedule();
+      }
+    };
+    motionQuery?.addEventListener?.('change', onMotion);
+
+    paint(performance.now());
+    if (!reduced) schedule();
 
     return () => {
       cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', onVisibility);
+      motionQuery?.removeEventListener?.('change', onMotion);
       observer.disconnect();
     };
   }, []);

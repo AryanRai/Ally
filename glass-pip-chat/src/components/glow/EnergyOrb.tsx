@@ -38,6 +38,8 @@ void main() {
 /** Small canvases lose the wave detail, so render at least this many px. */
 const MIN_RENDER_PX = 160;
 const EASE = 0.06;
+/** Idle moods still move, but only need a repaint this often. */
+const IDLE_FRAME_MS = 250;
 
 export type OrbMood = 'idle' | 'busy' | 'listening';
 
@@ -91,7 +93,18 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
     let frame = 0;
 
     const draw = (now: number) => {
-      const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+      // Paused while hidden; the visibilitychange listener schedules us again.
+      if (document.hidden) {
+        frame = 0;
+        return;
+      }
+      const idle = target.current === MOOD.idle;
+      // Idle orbs drift slowly, so a repaint every ~250ms is indistinguishable.
+      if (idle && last && now - last < IDLE_FRAME_MS) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+      const dt = last ? Math.min((now - last) / 1000, idle ? IDLE_FRAME_MS / 1000 + 0.05 : 0.05) : 0;
       last = now;
       live.speed += (target.current.speed - live.speed) * EASE;
       live.intensity += (target.current.intensity - live.intensity) * EASE;
@@ -113,8 +126,20 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
     };
     frame = requestAnimationFrame(draw);
 
+    const onVisibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      } else if (!frame) {
+        last = 0;
+        frame = requestAnimationFrame(draw);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       cancelAnimationFrame(frame);
+      document.removeEventListener('visibilitychange', onVisibility);
       quad.dispose();
     };
   }, [size, key]);

@@ -178,6 +178,11 @@ export default function CloudWaveOrb({
     let reduced = motionQuery.matches
 
     const draw = (t: number) => {
+      // Paused while hidden; the visibilitychange listener schedules us again.
+      if (document.hidden) {
+        rafRef.current = 0
+        return
+      }
       if (!lastFrameRef.current) lastFrameRef.current = t
       const dt = Math.min((t - lastFrameRef.current) / 1000, 0.05)
       lastFrameRef.current = t
@@ -211,11 +216,24 @@ export default function CloudWaveOrb({
     }
     motionQuery.addEventListener("change", onMotion)
 
+    const onVisibility = () => {
+      if (document.hidden) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = 0
+      } else if (reduced) {
+        draw(performance.now())
+      } else if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(draw)
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+
     rafRef.current = requestAnimationFrame(draw)
 
     return () => {
       cancelAnimationFrame(rafRef.current)
       motionQuery.removeEventListener("change", onMotion)
+      document.removeEventListener("visibilitychange", onVisibility)
       gl.deleteProgram(program)
       gl.deleteBuffer(buf)
       timeRef.current = 0
