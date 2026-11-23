@@ -21,7 +21,10 @@ import java.net.HttpURLConnection
 import java.net.URLEncoder
 import java.util.UUID
 
-data class PhoneChat(val id: String, val title: String, val provider: String, val cwd: String, val unread: Boolean = false, val sessionKey: String = "", val createdAt: Long = 0)
+data class PhoneChat(val id: String, val title: String, val provider: String, val cwd: String, val unread: Boolean = false, val sessionKey: String = "", val createdAt: Long = 0, val api: Boolean = false) {
+    /** Codex chats on the Vercel API are labelled so they are never mistaken for plan chats. */
+    val engine get() = if (provider == "codex") (if (api) "Codex · API" else "Codex") else "Claude"
+}
 data class PhoneMessage(val id: String, val role: String, val text: String, val cards: List<ReplyCard> = emptyList(), val attachments: List<DeviceAttachment> = emptyList(), val timestamp: Long = System.currentTimeMillis(), val steps: List<ChatStep> = emptyList(), val commentary: List<String> = emptyList(), val timeline: List<ChatActivityEntry> = emptyList(), val durationMs: Long = 0)
 data class PhoneState(val timeline: List<ChatActivityEntry> = emptyList(), val activityStartedAt: Long = 0, val activityDurationMs: Long = 0, val progress: List<LiveProgress> = emptyList(), val progressTurnId: String = "", val speaking: Boolean = false, val speakerLevel: Float = 0f, val speechError: String = "",val resumeToken: String? = null, val canStop: Boolean = false,val readReceipt: ChatReadReceipt? = null, val chats: List<PhoneChat> = emptyList(), val messages: List<PhoneMessage> = emptyList(), val selected: PhoneChat? = null,
     val permissionChanging: Boolean = false, val permissionStatus: String = "",
@@ -112,7 +115,7 @@ internal class PhoneConversation(private val app: Application, private val chatK
         try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { state.update { it.copy(error = e.message ?: "Connection unavailable") } }
         finally { state.update { it.copy(loading = false) } }
     }
-    private fun chat(j: JSONObject) = PhoneChat(j.getString("id"), j.optString("title", "Chat"), j.optString("provider", "codex"), j.optString("cwd"), j.optBoolean("unread"), j.optString("provider", "codex") + ":" + j.optString("sessionId").takeIf { it.isNotBlank() && it != "null" }.orEmpty().ifBlank { j.getString("id").substringAfter(':') }, j.optLong("createdAt"))
+    private fun chat(j: JSONObject) = PhoneChat(j.getString("id"), j.optString("title", "Chat"), j.optString("provider", "codex"), j.optString("cwd"), j.optBoolean("unread"), j.optString("provider", "codex") + ":" + j.optString("sessionId").takeIf { it.isNotBlank() && it != "null" }.orEmpty().ifBlank { j.getString("id").substringAfter(':') }, j.optLong("createdAt"), j.optBoolean("api"))
     suspend fun refreshRunning() {
         try {
             val a = request("/v1/running").optJSONArray("chats") ?: JSONArray()

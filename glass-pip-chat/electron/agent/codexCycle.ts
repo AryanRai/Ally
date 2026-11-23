@@ -40,7 +40,8 @@ export function runCodexTurnCycling<R extends Run>(
     tried.add(account);
     current = start(o, ev => {
       if (ev.kind === 'session') sessionId = ev.sessionId;
-      if (ev.kind === 'done' && !stopped && !ev.stopped && !o.ephemeral && hitLimit(ev)) {
+      // An API chat's limit is the gateway's, not a plan account's: never mark or switch accounts for it.
+      if (ev.kind === 'done' && !stopped && !ev.stopped && !o.ephemeral && !o.codexApi && hitLimit(ev)) {
         // Ally's own runner records the limit itself; the desktop route cannot, so record it here.
         if (!ev.usageLimit || o.codexDesktop) { try { accounts.limited(account); } catch { /* Observation only. */ } }
         const resumable = ev.delivery === 'not_sent' || (ev.delivery === 'accepted' && !!sessionId);

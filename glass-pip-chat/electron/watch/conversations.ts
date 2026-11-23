@@ -1,3 +1,4 @@
+import { isCodexApiChat } from '../agent/codexApi.js';
 import { codexAccounts } from '../agent/codexAccounts.js';
 import { hiddenConversation, resolveCodexDiscovery } from '../agent/codexDiscovery.js';
 import { unreadState } from '../agent/unread.js';
@@ -18,7 +19,9 @@ interface Dependencies {
   list: (provider: AgentProvider, limit: number) => Promise<AgentSessionSummary[]>;
   load: (provider: AgentProvider, id: string) => Promise<AgentSessionSnapshot>;
 }
-export const chatSummary = ({ messages: _messages, ...chat }: WatchChat) => ({ ...chat, unread: unreadState(chat.provider, chat.sessionId ?? chat.id).unread });
+export const chatSummary = ({ messages: _messages, ...chat }: WatchChat) => ({ ...chat, unread: unreadState(chat.provider, chat.sessionId ?? chat.id).unread,
+  // Devices label Vercel API chats "Codex · API".
+  ...(chat.provider === 'codex' && isCodexApiChat(chat.sessionId) ? { api: true } : {}) });
 const userText = chatUserText;
 
 export function watchHistory(messages: AgentHistoryMessage[], media?: DeviceMedia): WatchMessage[] {
@@ -154,7 +157,7 @@ export class WatchConversations {
     }
     const linked = new Set(this.chats.filter(c => c.provider === provider).map(c => c.sessionId).filter((id): id is string => !!id));
     const savedIds = new Set(this.chats.filter(c => c.provider === provider).map(c => c.id));
-    const all = [...this.chats.filter(c => c.provider === provider && !hiddenConversation(c.provider, c.sessionId ?? c.id)).map(chatSummary), ...external.filter(s => !hiddenConversation(provider, s.id) && !savedIds.has(`${provider}:${s.id}`) && !linked.has(s.id) && !(s.originalSessionId && linked.has(s.originalSessionId))).map(s => ({ id: `${provider}:${s.id}`, provider, sessionId: s.id, title: userText(s.title), cwd: s.cwd ?? '', createdAt: s.createdAt ?? 0, updatedAt: s.updatedAt, unread: unreadState(provider, s.id).unread }))].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    const all = [...this.chats.filter(c => c.provider === provider && !hiddenConversation(c.provider, c.sessionId ?? c.id)).map(chatSummary), ...external.filter(s => !hiddenConversation(provider, s.id) && !savedIds.has(`${provider}:${s.id}`) && !linked.has(s.id) && !(s.originalSessionId && linked.has(s.originalSessionId))).map(s => ({ id: `${provider}:${s.id}`, provider, sessionId: s.id, title: userText(s.title), cwd: s.cwd ?? '', createdAt: s.createdAt ?? 0, updatedAt: s.updatedAt, unread: unreadState(provider, s.id).unread, ...(s.api ? { api: true } : {}) }))].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     return { chats: all.slice(offset, offset + 30), nextOffset: all.length > offset + 30 ? offset + 30 : null };
   }
   routingPreview(id: string): string {
@@ -168,7 +171,7 @@ export class WatchConversations {
       if (hiddenConversation(session.provider, session.id)) continue;
       const linked = this.chats.find(c => c.provider === session.provider && (c.sessionId === session.id || (!!session.originalSessionId && c.sessionId === session.originalSessionId)));
       const row = linked ? { ...chatSummary(linked), title: chatTitle(session.title), cwd: session.cwd ?? linked.cwd, updatedAt: session.updatedAt }
-        : { id: `${session.provider}:${session.id}`, provider: session.provider, sessionId: session.id, title: chatTitle(session.title), cwd: session.cwd ?? '', createdAt: session.createdAt ?? 0, updatedAt: session.updatedAt, unread: unreadState(session.provider, session.id).unread };
+        : { id: `${session.provider}:${session.id}`, provider: session.provider, sessionId: session.id, title: chatTitle(session.title), cwd: session.cwd ?? '', createdAt: session.createdAt ?? 0, updatedAt: session.updatedAt, unread: unreadState(session.provider, session.id).unread, ...(session.api ? { api: true } : {}) };
       rows.set(row.id, row);
     }
     for (const id of activeChatIds) {

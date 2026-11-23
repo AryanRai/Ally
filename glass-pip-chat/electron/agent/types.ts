@@ -40,6 +40,8 @@ export interface AgentRunOptions {
   ephemeral?: boolean;
   /** Experimental same-chat client coordination with Codex desktop (Windows). */
   codexDesktop?: boolean;
+  /** A Vercel AI Gateway (API) chat: runs only on Vercel, on the default Codex home, never a plan account. */
+  codexApi?: boolean;
 }
 
 export interface AgentSessionSnapshot {
@@ -114,6 +116,8 @@ export interface AgentModel {
 
 export interface AgentSessionSummary {
   codexAccountId?: string;
+  /** A Codex chat billed through the Vercel AI Gateway instead of the user's plan. */
+  api?: boolean;
   createdAt?: number;
   originalSessionId?: string;
   provider: AgentProvider;

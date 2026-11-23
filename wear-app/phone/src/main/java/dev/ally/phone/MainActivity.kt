@@ -263,7 +263,7 @@ private fun Conversation(state: PhoneState,model: PhoneModel,modifier: Modifier,
                         }
                     } else {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.padding(bottom=10.dp)) {
-                            PresenceOrb(Modifier.size(24.dp)); MicroLabel(state.selected?.provider ?: state.provider)
+                            PresenceOrb(Modifier.size(24.dp)); MicroLabel(state.selected?.engine ?: state.provider)
                         }
                         ChatActivity(message.steps, message.commentary, message.timeline, running = state.externalRunning && message.id == state.messages.lastOrNull()?.id, durationMs = message.durationMs, activity = "Working in another app…", requests=entry.requests)
                         if (message.text.isNotBlank()) MessageBody(message.text)
@@ -319,7 +319,7 @@ private fun Composer(state: PhoneState,draft: String,onDraft: (String)->Unit,mod
     val editable = !state.loading && !state.pendingSend && !state.importingShare && !state.recording && !state.transcribing
     Column(Modifier.fillMaxWidth().background(Ink).border(BorderStroke(.5.dp,Line)).padding(horizontal=16.dp,vertical=10.dp)) {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.size(4.dp).background(White)); MicroLabel(state.selected?.provider ?: state.provider,Modifier.padding(start=8.dp))
+            Box(Modifier.size(4.dp).background(White)); MicroLabel(state.selected?.engine ?: state.provider,Modifier.padding(start=8.dp))
             Text(" / ",color=Muted,fontSize=10.sp)
             MicroLabel(state.selected?.cwd?.let(::folderName) ?: "Personal",Modifier.weight(1f))
             Box {
@@ -454,7 +454,7 @@ private fun LibraryChoice(chat: PhoneChat,selectedId: String?,enabled: Boolean,c
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if(chat.id==selectedId) Panel else Color.Transparent).clickable(enabled=enabled,onClick=choose).padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Text(chat.title.replace(Regex("\\s+")," "),fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text("${if(chat.provider=="codex") "Codex" else "Claude"} · ${folderName(chat.cwd)}",fontSize=10.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text("${chat.engine} · ${folderName(chat.cwd)}",fontSize=10.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         if(chat.unread) PhoneUnreadDot()
         if(chat.id==selectedId) Glyph("check",Modifier.padding(start=12.dp).size(14.dp),Muted)

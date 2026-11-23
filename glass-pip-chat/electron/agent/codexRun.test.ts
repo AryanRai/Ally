@@ -84,6 +84,12 @@ describe('Codex turn lifecycle', () => {
     rpc.request.mockResolvedValueOnce({ config: { model: 'gateway-default', model_provider: 'vercel' } } as any);
     expect(await codexResumeConfig(rpc as unknown as CodexRpc, { model: 'chosen-model' })).toEqual({ model: 'chosen-model', modelProvider: 'vercel' });
   });
+  it('resumes a chat on the provider it was started on, whatever the configured provider is', async () => {
+    const rpc = server();
+    expect(await codexResumeConfig(rpc as unknown as CodexRpc, { cwd: '/work' }, 'vercel')).toEqual({ cwd: '/work', modelProvider: 'vercel' });
+    expect(await codexResumeConfig(rpc as unknown as CodexRpc, { cwd: '/work' }, 'openai')).toEqual({ cwd: '/work', modelProvider: 'openai' });
+    expect(rpc.request).not.toHaveBeenCalled();
+  });
   it('does not submit when effective provider settings cannot be read', async () => {
     const rpc = server(); const events: AgentEvent[] = [];
     rpc.request.mockRejectedValueOnce(new Error('configuration unavailable'));

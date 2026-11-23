@@ -36,6 +36,13 @@ class PhoneToolPolicyTest {
         PhoneToolPolicy.validate(tap(75),frame(false),100,100,false)
         assertThrows(IllegalArgumentException::class.java){PhoneToolPolicy.validate(tap(75),frame(true),100,100,false)}
     }
+    @Test fun linksThatMentionBuyingStayTappable(){
+        PhoneToolPolicy.validate(tap(),xml(text="Buy Peter Cat Recording Co. - Tour of Oz tickets | Moshtix"),100,100,false)
+        PhoneToolPolicy.validate(tap(),xml(text="How to transfer photos to a new phone"),100,100,false)
+        // Getting to checkout is allowed; the paying step stays manual.
+        for(text in listOf("Buy tickets","BUY TICKETS","Checkout","Buy now"))PhoneToolPolicy.validate(tap(),xml(text=text),100,100,false)
+        for(text in listOf("Pay with Google Pay","Complete purchase","Confirm order"))assertThrows(IllegalArgumentException::class.java){PhoneToolPolicy.validate(tap(),xml(text=text),100,100,false)}
+    }
     @Test fun swipeEndProtected(){val x=xml(text="Pay now");assertThrows(IllegalArgumentException::class.java){PhoneToolPolicy.validate(JSONObject().put("type","swipe").put("x",150).put("y",150).put("endX",50).put("endY",50),x,200,200,false)}}
     @Test fun proxyExactHostsOnly(){for(host in listOf("auth.openai.com","chatgpt.com","api.openai.com"))assertTrue(CodexConnectProxy.allowedDestination("$host:443"));for(host in listOf("evilchatgpt.com:443","api.openai.com.evil:443","127.0.0.1:443","chatgpt.com:80","chatgpt.com:443@evil:443"))assertFalse(CodexConnectProxy.allowedDestination(host))}
     @Test fun revisionChangesWhenUiChanges(){assertNotEquals(PhoneToolPolicy.revision(xml()),PhoneToolPolicy.revision(xml(text="Changed")))}

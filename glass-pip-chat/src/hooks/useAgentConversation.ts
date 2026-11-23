@@ -251,7 +251,7 @@ export function useAgentConversation({ chats, robotMode, onSentence }: Options) 
   const openSession = useCallback(async (session: AgentSessionSummary) => {
     if (!window.pip?.agent) return;
     const existing = chats.chats.find(chat => chat.agent?.provider === session.provider && (chat.agent.sessionId === session.id || chat.agent.originalSessionId === session.id));
-    const target = existing ?? chats.openAgentSession({ provider: session.provider, sessionId: session.id, originalSessionId: session.originalSessionId, cwd: session.cwd, codexAccountId: session.codexAccountId }, session.title, undefined, session.createdAt);
+    const target = existing ?? chats.openAgentSession({ provider: session.provider, sessionId: session.id, originalSessionId: session.originalSessionId, cwd: session.cwd, codexAccountId: session.codexAccountId, ...(session.api ? { api: true } : {}) }, session.title, undefined, session.createdAt);
     if (existing) chats.select(existing.id);
     // Follow-ups should go to the same agent
     if (parseAgentModel(model)?.provider !== session.provider) setModel(`${AGENT_MODEL_PREFIX[session.provider]}default`);

@@ -1,3 +1,4 @@
+import { assertAllowedProvider, isCodexApiChat } from './codexApi.js';
 import { interruptedSessions, RESUME_PROMPT } from './interrupted.js';
 import { recordProviderUsage, observeClaudeAllowance } from './providerUsage.js';
 import { completeUnread } from './unread.js';
@@ -118,8 +119,13 @@ export async function startAgentRun(
   interact?: AgentInteractionHandler,
   interactionSurface: 'watch' | 'desktop' = 'watch',
 ): Promise<string> {
+  if (opts.provider === 'codex' && !opts.ephemeral) {
+    assertAllowedProvider(opts.sessionId);
+    // API chats stay on Vercel through the default home; account routing and switching never apply.
+    if (isCodexApiChat(opts.sessionId)) opts = { ...opts, codexAccountId: 'default', codexApi: true };
+  }
   if (opts.provider === 'codex') {
-    const codexAccountId = codexAccounts.route(opts.sessionId, opts.codexAccountId);
+    const codexAccountId = opts.codexApi ? 'default' : codexAccounts.route(opts.sessionId, opts.codexAccountId);
     if (opts.sessionId && !opts.ephemeral) codexAccounts.bind(opts.sessionId, codexAccountId);
     opts = { ...opts, codexAccountId, codexDesktop: codexAccountId === 'default' && opts.codexDesktop };
   }

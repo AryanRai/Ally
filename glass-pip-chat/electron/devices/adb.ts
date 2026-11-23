@@ -118,8 +118,18 @@ const ALLY_DECISION = /(?:text|content-desc|resource-id)="[^"]*\b(?:approv\w*|al
 /** Ally's approval and question cards always show one of these; while any is visible, no Ally control is tapped. */
 const ALLY_DECISION_SHOWN = /(?:text|content-desc)="[^"]*(?:your approval|approval needed|needs your answer|answer this request|continue on this phone|\bapproval\b|\bquestion\b|\bpermission)/i;
 
-/** Paying, buying, transferring money, or granting an app or account access. */
-const MONEY_OR_CONSENT = /(?:text|content-desc)="[^"]*\b(?:pay|pay now|buy|buy now|purchase|checkout|place order|send money|transfer|authori[sz]e|grant access)\b/i;
+/** The step that commits money or access (pay, place/confirm an order, transfer, authorise). Getting to it is allowed. */
+const MONEY_WORDS = /\b(?:pay|pay now|place order|(?:complete|confirm) (?:purchase|order|payment)|send money|transfer|authori[sz]e|grant access)\b/i;
+/**
+ * A control whose own short label is the money/consent action ("Buy now", "Pay", "Place order"), or an
+ * unlabelled one whose id says so. A link or suggestion that merely mentions buying ("Buy … tickets") is not.
+ */
+function moneyControl(node: string): boolean {
+  const value = (name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(node)?.[1] ?? '';
+  const text = [value('text'), value('content-desc')].filter(Boolean).join(' ').trim();
+  if (text) return text.split(/\s+/).length <= 4 && MONEY_WORDS.test(text);
+  return MONEY_WORDS.test(value('resource-id').replace(/^.*:id\//, '').replace(/_/g, ' '));
+}
 const CREDENTIAL_FIELD = /(?:text|content-desc|resource-id|hint)="[^"]*(?:password|passcode|\bpin\b|one.time|otp|verification code|security code|card number|cvv|cvc)/i;
 /** Refuses coordinates off the inspected screen and taps on SystemUI or Send/Pay/Approve-style controls. */
 export function assertOperationAllowed(operation: PhoneOperation, view: PhoneView) {
@@ -143,7 +153,7 @@ export function assertOperationAllowed(operation: PhoneOperation, view: PhoneVie
       // SystemUI is protected where it can be touched; an empty, non-clickable frame (an idle volume dialog) is not.
       const systemUi = /package="com\.android\.systemui"/.test(node) && (/clickable="true"/.test(node) || /(?:text|content-desc)="[^"]+"/.test(node));
       // Money and consent stay manual; sending messages, deleting or removing items do not.
-      const protectedNode = systemUi || MONEY_OR_CONSENT.test(node)
+      const protectedNode = systemUi || moneyControl(node)
         // An agent must never decide Ally's own approvals, permissions or questions, whichever way.
         || (/package="dev\.ally\./i.test(node) && (allyDecisionShown || ALLY_DECISION.test(node)));
       if (protectedNode && (hit(operation.x, operation.y) || (operation.type === 'swipe' && hit(operation.endX, operation.endY)))) throw Error('Protected control: complete this action manually on the phone.');

@@ -1,3 +1,4 @@
+import { ALLOWED_PROVIDERS, API_PROVIDER, codexThreadProvider } from './codexApi.js';
 import { accountWindows, codexAccounts, providerReportsLimit, structuredUsageLimit, useCodexProfile } from './codexAccounts.js';
 import { chatTitle } from './chatTitle.js';
 import { CodexRpc, CodexRpcError } from './codexRpc.js';
@@ -37,7 +38,10 @@ export function codexThreadConfig(opts: AgentRunOptions, interactive = false): R
 
 /** Resume must keep the configured model and provider together. Otherwise an old
  * OpenAI chat can inherit a gateway model name while retaining ChatGPT auth. */
-export async function codexResumeConfig(rpc: CodexRpc, config: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function codexResumeConfig(rpc: CodexRpc, config: Record<string, unknown>, threadProvider?: string): Promise<Record<string, unknown>> {
+  // A chat resumes on the provider it was started on (plan or Vercel API), whatever the configured
+  // provider is now, and keeps its own model unless one was chosen.
+  if (threadProvider && ALLOWED_PROVIDERS.includes(threadProvider)) return { ...config, modelProvider: threadProvider };
   const effective = (await rpc.request('config/read', {})).config;
   const provider = effective?.model_provider;
   if (typeof provider !== 'string' || !provider) return config;
@@ -133,7 +137,7 @@ export function runCodexTurn(opts: AgentRunOptions, emit: (event: AgentEvent) =>
       if (opts.sessionId && !opts.ephemeral) {
         sessionId = accountId === 'default' ? await interactiveCodexSession(rpc, opts.sessionId, config) : opts.sessionId;
         if (stopped) { finish({ kind: 'done' }); return; }
-        const resumeConfig = await codexResumeConfig(rpc, config);
+        const resumeConfig = await codexResumeConfig(rpc, config, opts.codexApi ? API_PROVIDER : codexThreadProvider(sessionId!));
         if (finished || stopped) { finish({ kind: 'done' }); return; }
         const resumed = await rpc.request('thread/resume', { threadId: sessionId, ...resumeConfig, excludeTurns: true });
         priorEffort = resumed.reasoningEffort;

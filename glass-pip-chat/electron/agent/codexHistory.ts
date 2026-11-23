@@ -1,3 +1,4 @@
+import { ALLOWED_PROVIDERS, API_PROVIDER, rememberCodexProvider } from './codexApi.js';
 import { configureDiscoveryReader, rememberCodexThread, hiddenConversation } from './codexDiscovery.js';
 import { canonicalTurnId, readDesktopActivity } from './codexDesktop.js';
 import { createHash } from 'node:crypto';
@@ -93,14 +94,17 @@ async function listDefaultCodexChatsPage(limit = 30, startCursor?: string): Prom
       limit: Math.min(5, Math.max(1, limit - result.length)), cursor, sortKey: 'updated_at',
       // Include old exec chats for compatibility, but omit subagent/background threads.
       sourceKinds: ['cli', 'vscode', 'appServer', 'exec'],
+      // Codex lists only the configured provider's chats by default; Vercel API chats would never show.
+      modelProviders: ALLOWED_PROVIDERS,
     });
     for (const t of page.data) {
-      rememberCodexThread(t);
+      rememberCodexThread(t); rememberCodexProvider(t.id, t.modelProvider);
       if (hiddenConversation('codex', t.id)) continue;
       if (aliases[t.id] || seen.has(t.id)) continue;
       seen.add(t.id);
       result.push({ provider: 'codex', id: t.id, title: chatTitle(t.name || t.preview || 'Codex chat'),
-        cwd: normalizeCwd(t.cwd), createdAt: (t.createdAt ?? 0) * 1000, updatedAt: t.updatedAt * 1000, originalSessionId: originals[t.id] });
+        cwd: normalizeCwd(t.cwd), createdAt: (t.createdAt ?? 0) * 1000, updatedAt: t.updatedAt * 1000, originalSessionId: originals[t.id],
+        ...(t.modelProvider === API_PROVIDER ? { api: true } : {}) });
       if (result.length >= limit) return { sessions: result, nextCursor: page.nextCursor || undefined };
     }
     cursor = page.nextCursor;

@@ -46,6 +46,8 @@ export interface Chat {
   agent?: {
     provider: 'claude' | 'codex';
     codexAccountId?: string;
+    /** A Codex chat on the Vercel AI Gateway (API billing), never the plan. */
+    api?: boolean;
     /** Agent session id; unset until the first turn returns one */
     sessionId?: string;
     /** Original exec session retained when Codex history is forked for interactive use. */

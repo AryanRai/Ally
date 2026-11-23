@@ -12,10 +12,20 @@ internal object PhoneToolPolicy {
     private val settingsApp=Regex("settings",RegexOption.IGNORE_CASE)
     private val toggle=Regex("(Switch|CheckBox|RadioButton|SeekBar|ToggleButton|CompoundButton|Slider)$")
     private fun box(node:String)=Regex("\\[(-?\\d+),(-?\\d+)]\\[(-?\\d+),(-?\\d+)]").matchEntire(attr(node,"bounds"))?.groupValues?.drop(1)?.map(String::toInt)
-    /** Paying, buying, transferring money, or granting an app or account access. Sending, deleting and removing are allowed. */
-    private val action=Regex("\\b(pay|pay now|buy|buy now|purchase|checkout|place order|send money|transfer|authori[sz]e|grant access)\\b",RegexOption.IGNORE_CASE)
+    /** The step that commits money or access: paying, placing/confirming an order, transferring, authorising. Getting to
+     *  it (Buy tickets, Checkout, filling the form) is allowed; the final step and the wallet/bank fingerprint stay the user's. */
+    private val action=Regex("\\b(pay|pay now|place order|(complete|confirm) (purchase|order|payment)|send money|transfer|authori[sz]e|grant access)\\b",RegexOption.IGNORE_CASE)
     private val decision=Regex("\\b(approv\\w*|allow\\w*|deny|denied|reject\\w*|decline\\w*|accept\\w*|grant\\w*|permit\\w*|authori[sz]\\w*|consent\\w*|always|once|answer\\w*|decision\\w*|interaction\\w*|yes|no|don't|dont|skip|choose|choice|option\\w*)\\b",RegexOption.IGNORE_CASE)
     private val shown=Regex("your approval|approval needed|needs your answer|answer this request|continue on this phone|\\b(approval|question|permission)\\b",RegexOption.IGNORE_CASE)
+    /**
+     * A control whose own short label is the money/consent action ("Buy now", "Pay", "Place order"), or an
+     * unlabelled one whose id says so. A link or suggestion that merely mentions buying ("Buy … tickets") is not.
+     */
+    private fun moneyControl(node:String):Boolean {
+        val text=listOf(attr(node,"text"),attr(node,"content-desc")).filter(String::isNotBlank).joinToString(" ").trim()
+        if(text.isNotEmpty()) return text.split(Regex("\\s+")).size<=4 && action.containsMatchIn(text)
+        return action.containsMatchIn(attr(node,"resource-id").substringAfter(":id/").replace('_',' '))
+    }
     private fun nodes(xml:String)=Regex("<node\\b[^>]*>").findAll(xml).map { it.value }.toList()
     private fun attr(node:String,name:String)=Regex("\\b$name=\"([^\"]*)\"").find(node)?.groupValues?.get(1).orEmpty()
     private fun labels(node:String)=listOf("text","content-desc","resource-id").joinToString(" "){attr(node,it)}.let { text ->
@@ -110,7 +120,7 @@ internal object PhoneToolPolicy {
             require(points.all {(x,y)->x in 0 until width && y in 0 until height}) {"Coordinates outside screen"}
             rows.forEach { node ->
                 // SystemUI is protected where it can be touched; an empty, non-clickable frame (an idle volume dialog) is not.
-                val p=attr(node,"package"); val systemUi=p=="com.android.systemui" && (attr(node,"clickable")=="true" || labels(node).isNotBlank()); val deny=systemUi || action.containsMatchIn(labels(node)) || (p.startsWith("dev.ally.") && (decisionShown || decision.containsMatchIn(labels(node))))
+                val p=attr(node,"package"); val systemUi=p=="com.android.systemui" && (attr(node,"clickable")=="true" || labels(node).isNotBlank()); val deny=systemUi || moneyControl(node) || (p.startsWith("dev.ally.") && (decisionShown || decision.containsMatchIn(labels(node))))
                 val b=Regex("\\[(-?\\d+),(-?\\d+)\\]\\[(-?\\d+),(-?\\d+)\\]").matchEntire(attr(node,"bounds"))?.groupValues?.drop(1)?.map(String::toInt)
                 if(deny && b!=null) require(points.none {(x,y)->x>=b[0] && x<b[2] && y>=b[1] && y<b[3]}) {"Protected control: complete manually"}
             }

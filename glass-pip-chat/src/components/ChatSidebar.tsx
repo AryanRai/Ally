@@ -77,6 +77,8 @@ const COLLAPSED_GROUPS_KEY = 'ally-sidebar-collapsed-projects';
 const RECENT_OPEN_KEY = 'ally-sidebar-recent-open';
 const ROWS_BEFORE_MORE = 6;
 const PROVIDER_TAG = { claude: 'Claude', codex: 'Codex', unassigned: 'No engine' };
+/** Codex chats on the Vercel API are labelled so they are never mistaken for plan chats. */
+const tag = (provider: keyof typeof PROVIDER_TAG, api?: boolean) => api && provider === 'codex' ? 'Codex · API' : PROVIDER_TAG[provider];
 
 /** Same folder regardless of slash direction, case (Windows) or trailing slash */
 const folderKey = (p: string) => p.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase();
@@ -135,7 +137,7 @@ function SessionRow({ session, onOpen, unread = false, active = false }: { sessi
     >
       <span className="min-w-0 flex-1 truncate py-1.5 pl-2.5 pr-1 text-[13px] font-light">{session.title}</span>
       {unread && <UnreadDot />}
-      <span className="shrink-0 pr-1 font-mono text-[9px] uppercase tracking-[0.1em] text-foreground/30">{PROVIDER_TAG[session.provider]}</span>
+      <span className="shrink-0 pr-1 font-mono text-[9px] uppercase tracking-[0.1em] text-foreground/30">{tag(session.provider, session.api)}</span>
       <span className="shrink-0 pr-2 font-mono text-[10px] text-foreground/30">{relativeTime(session.updatedAt)}</span>
     </button>
   );
@@ -233,7 +235,7 @@ function ChatRow({
       {unread && !workingStatus && <UnreadDot />}
       {!workingStatus && active && onResume && <button type="button" onClick={onResume} aria-label={`Resume ${chat.title || 'Untitled'}`} title="Resume response" className="mr-1 grid size-7 shrink-0 place-items-center rounded-full border border-white/15 bg-white/5 text-foreground/80 hover:bg-white/15"><Play aria-hidden="true" className="size-3" /></button>}
       {workingStatus && onStop && <button type="button" onClick={onStop} aria-label={`Stop ${chat.title || 'Untitled'}`} title="Stop response" className="mr-1 grid size-7 shrink-0 place-items-center rounded-full border border-white/15 bg-white/5 text-foreground/70 hover:bg-white/15 hover:text-foreground"><Square aria-hidden="true" className="size-2.5" fill="currentColor" /></button>}
-      <span className="shrink-0 pr-1.5 text-[10px] text-foreground/45">{PROVIDER_TAG[chat.agent?.provider ?? 'unassigned']}</span>
+      <span className="shrink-0 pr-1.5 text-[10px] text-foreground/45">{tag(chat.agent?.provider ?? 'unassigned', chat.agent?.api)}</span>
       {!workingStatus && <span className="shrink-0 pr-2 font-mono text-[10px] text-foreground/30 group-hover/row:hidden">{relativeTime(chat.updatedAt)}</span>}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -306,7 +308,7 @@ export default function ChatSidebar({
     return <button key={`${entry.kind}:${provider}:${item.id}`} type="button" aria-current={active ? 'true' : undefined} onClick={() => entry.kind === 'chat' ? onChatSelect(entry.chat.id) : onOpenAgentSession?.(entry.session)} className={cn('flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-white/[0.05]', active && 'bg-white/[0.09]')}>
       {!live && entryUnread(entry) && <UnreadDot />}
       {live && <LoaderCircle aria-hidden="true" className="mt-0.5 size-3 shrink-0 animate-spin text-amber-200/70" />}
-      <span className="min-w-0 flex-1"><span className="block truncate text-[13px] text-foreground/85">{item.title || 'Untitled'}</span><span className="block truncate text-[10px] text-foreground/40">{PROVIDER_TAG[provider ?? 'unassigned']}{cwd ? ` · ${folderName(cwd)}` : ''}</span></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-[13px] text-foreground/85">{item.title || 'Untitled'}</span><span className="block truncate text-[10px] text-foreground/40">{tag(provider ?? 'unassigned', entry.kind === 'chat' ? entry.chat.agent?.api : entry.session.api)}{cwd ? ` · ${folderName(cwd)}` : ''}</span></span>
     </button>;
   };
   const [collapsedGroups, setCollapsedGroups] = useState(loadCollapsed);
