@@ -1,5 +1,6 @@
 // Models and existing sessions on disk (listing + rebuilding history for import).
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import { setImmediate as yieldToIO } from 'node:timers/promises';
 import { internalCodexSource } from './codexDiscovery.js';
 import os from 'node:os';
@@ -48,6 +49,22 @@ function readJsonl(file: string): any[] {
   return out;
 }
 
+/** Non-blocking variant of readJsonl: async read plus chunked parsing that
+ *  yields to the event loop so a large transcript can't freeze the app. */
+async function readJsonlAsync(file: string): Promise<any[]> {
+  const out: any[] = [];
+  let text: string;
+  try { text = await fsp.readFile(file, 'utf8'); } catch { return out; }
+  const lines = text.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    try { out.push(JSON.parse(line)); } catch { /* partial line */ }
+    if ((i & 1023) === 1023) await yieldToIO();
+  }
+  return out;
+}
+
 const SYSTEM_TAG_BLOCK = /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-caveat|environment_context|user_instructions|turn_aborted)>[\s\S]*?<\/\1>/g;
 
 function cleanUserText(text: string): string {
@@ -70,6 +87,25 @@ function claudeSessionFiles(): Array<{ file: string; mtime: number }> {
       if (!n.endsWith('.jsonl')) continue;
       const file = path.join(dir, n);
       try { files.push({ file, mtime: fs.statSync(file).mtimeMs }); } catch { /* raced */ }
+    }
+  }
+  return files.sort((a, b) => b.mtime - a.mtime);
+}
+
+/** Non-blocking variant of claudeSessionFiles for the interactive load path. */
+async function claudeSessionFilesAsync(): Promise<Array<{ file: string; mtime: number }>> {
+  const root = claudeProjectsDir();
+  const files: Array<{ file: string; mtime: number }> = [];
+  let dirs: string[] = [];
+  try { dirs = await fsp.readdir(root); } catch { return files; }
+  for (const d of dirs) {
+    const dir = path.join(root, d);
+    let names: string[] = [];
+    try { names = await fsp.readdir(dir); } catch { continue; }
+    for (const n of names) {
+      if (!n.endsWith('.jsonl')) continue;
+      const file = path.join(dir, n);
+      try { files.push({ file, mtime: (await fsp.stat(file)).mtimeMs }); } catch { /* raced */ }
     }
   }
   return files.sort((a, b) => b.mtime - a.mtime);
@@ -139,6 +175,26 @@ function codexRolloutFiles(): Map<string, string[]> {
   };
   walk(path.join(codexDir(), 'sessions'), 0);
   walk(path.join(codexDir(), 'archived_sessions'), 0);
+  return map;
+}
+
+/** Non-blocking variant of codexRolloutFiles for the interactive load path. */
+async function codexRolloutFilesAsync(): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    let entries: fs.Dirent[] = [];
+    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory() && depth < 4) await walk(p, depth + 1);
+      else if (ent.isFile() && ent.name.endsWith('.jsonl')) {
+        const ids = ent.name.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi) ?? [];
+        if (ids[0]) map.set(ids[0], [...(map.get(ids[0]) ?? []), p]);
+      }
+    }
+  };
+  await walk(path.join(codexDir(), 'sessions'), 0);
+  await walk(path.join(codexDir(), 'archived_sessions'), 0);
   return map;
 }
 
@@ -257,6 +313,28 @@ export function loadAgentSession(provider: AgentProvider, id: string, previousRe
   if (pendingByRevision.size > 50) pendingByRevision.clear();
   pendingByRevision.set(revision, { pending, lastActivity });
   return { ...(provider === 'claude' ? rebuildClaudeHistory(records) : rebuildCodexHistory(records)), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0, revision, running: isRunning(pending, lastActivity) };
+}
+
+/** Non-blocking loadAgentSession: async file walks and reads, chunked parsing
+ *  that yields to the event loop. Interactive callers (chat open, unread,
+ *  bridge, perception) should prefer this so loading a large transcript never
+ *  freezes the window. Keep the logic mirrored with the sync version above. */
+export async function loadAgentSessionAsync(provider: AgentProvider, id: string, previousRevision?: string): Promise<AgentSessionSnapshot> {
+  const files = provider === 'claude'
+    ? (await claudeSessionFilesAsync()).filter(f => path.basename(f.file, '.jsonl') === id).map(f => f.file)
+    : (await codexRolloutFilesAsync()).get(id) ?? [];
+  if (!files.length) throw new Error(`${provider} session ${id} not found`);
+  const revision = fileRevision(files);
+  const lastWrite = Math.max(...files.map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }));
+  const cached = pendingByRevision.get(revision);
+  if (revision === previousRevision && cached) return { revision, unchanged: true, messages: [], running: isRunning(cached.pending, cached.lastActivity) };
+  const records = provider === 'codex' ? mergeSessionRecords(await Promise.all(files.map(readJsonlAsync))) : await readJsonlAsync(files[0]);
+  if (!records.length) return { revision: previousRevision ?? '', unchanged: true, messages: [] };
+  const pending = provider === 'claude' ? claudeTurnPending(records) : codexRolloutPending(records);
+  const lastActivity = provider === 'claude' ? claudeActivityAt(records, lastWrite) : lastWrite;
+  if (pendingByRevision.size > 50) pendingByRevision.clear();
+  pendingByRevision.set(revision, { pending, lastActivity });
+  return { ...(provider === 'claude' ? rebuildClaudeHistory(records) : await rebuildCodexHistoryAsync(records)), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0, revision, running: isRunning(pending, lastActivity) };
 }
 
 class HistoryBuilder {

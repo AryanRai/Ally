@@ -1,6 +1,6 @@
 import { hiddenConversation, resolveCodexDiscovery } from '../agent/codexDiscovery.js';
 import { allReadStates, type ChatReadState } from '../agent/unread.js';
-import { loadAgentSession } from '../agent/sessions.js';
+import { loadAgentSessionAsync } from '../agent/sessions.js';
 import { loadCodexChat } from '../agent/codexHistory.js';
 import { isManagedSessionRunning } from '../agent/runningSessions.js';
 import type { AgentProvider, AgentSessionSnapshot } from '../agent/types.js';
@@ -49,7 +49,7 @@ export class UnreadReplyFeed {
   }
 }
 export function startUnreadReplyFeed(send: Dependencies['send']) {
-  const feed=new UnreadReplyFeed({states:allReadStates,load:async(provider,id)=>provider==='codex'?loadCodexChat(id):loadAgentSession(provider,id),busy:isManagedSessionRunning,send});
+  const feed=new UnreadReplyFeed({states:allReadStates,load:async(provider,id)=>provider==='codex'?loadCodexChat(id):await loadAgentSessionAsync(provider,id),busy:isManagedSessionRunning,send});
   let timer: ReturnType<typeof setTimeout>, stopped=false;
   const poll=async()=>{ try {await feed.poll();} catch { /* Read-state refresh failures retry without breaking device sockets. */ } finally {if(!stopped) timer=setTimeout(poll,5000);} };
   void poll();

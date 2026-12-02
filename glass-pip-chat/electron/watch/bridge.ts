@@ -27,7 +27,7 @@ import { loadPerceptionSettings } from '../perception/settings.js';
 import { listRunningSessions, listSessionActivity, sessionActivityText } from '../agent/runningSessions.js';
 import { assistantActivity, type AssistantActivityRow } from './assistantActivity.js';
 import { listCodexChats, loadCodexChat, repairCodexDeviceTitle } from '../agent/codexHistory.js';
-import { listAgentSessions, loadAgentSession } from '../agent/sessions.js';
+import { listAgentSessions, loadAgentSessionAsync } from '../agent/sessions.js';
 import { startWatchTransport, type WatchTransportConfig } from './transport.js';
 import { startCloudTunnel, type CloudTunnelConfig } from './cloudTunnel.js';
 import { WatchApprovals, watchPermission } from './approvals.js';
@@ -81,7 +81,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
   const transfers = new TransferStore(path.join(app.getPath('userData'), 'device-transfers'), media);
   const conversations = new WatchConversations(path.join(app.getPath('userData'), 'watch-chats.json'), {
     list: async (provider, limit) => provider === 'codex' ? listCodexChats(limit) : listAgentSessions(provider, limit),
-    load: async (provider, id) => provider === 'codex' ? loadCodexChat(id) : loadAgentSession(provider, id),
+    load: async (provider, id) => provider === 'codex' ? loadCodexChat(id) : await loadAgentSessionAsync(provider, id),
   }, config.sessions, getConfig().defaultCwd, media);
   const getConversation = async (id: string) => {
     const selected=chatSelection.snapshot().selected;
@@ -110,7 +110,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
     titleReads.add(key); titleRetries.set(key,Date.now());
     // Metadata only, held in memory. Existing read-only loaders never resume
     // the conversation, acknowledge a reply or acquire a writer.
-    void Promise.resolve().then(()=>provider==='codex' ? loadCodexChat(sessionId) : loadAgentSession(provider,sessionId)).then(snapshot=>{
+    void Promise.resolve().then(()=>provider==='codex' ? loadCodexChat(sessionId) : loadAgentSessionAsync(provider,sessionId)).then(snapshot=>{
       if(snapshot.title?.trim()) activityTitles.set(key,snapshot.title.slice(0,160));
       if(activityTitles.size>256) activityTitles.delete(activityTitles.keys().next().value!);
     }).catch(()=>{}).finally(()=>titleReads.delete(key));

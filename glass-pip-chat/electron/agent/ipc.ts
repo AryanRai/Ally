@@ -11,7 +11,7 @@ import path from 'node:path';
 import { resolveAgentBinary } from './binaries.js';
 import { startAgentRun, steerAgentRun, stopAgentRun, stopAllAgentRuns, canStopAgentSession, stopAgentSession } from './runner.js';
 import { listRunningSessions } from './runningSessions.js';
-import { listAgentModels, listAgentSessions, loadAgentSession } from './sessions.js';
+import { listAgentModels, listAgentSessions, loadAgentSessionAsync } from './sessions.js';
 import { readAgentMonitor } from './agentMonitor.js';
 import { watchAgentSessions } from './sessionWatch.js';
 import { configureCodexMigrations } from './codexMigration.js';
@@ -216,7 +216,7 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
   app.once('will-quit', () => { stopLiveStudy(); liveStudyReplies.close(); });
   ipcMain.handle('agent:loadSession', async (_, provider: AgentProvider, id: string, revision?: string) => {
     const readState = unreadState(provider, id); // Captured before loading: never acknowledge a later unseen reply.
-    const snapshot = provider === 'codex' ? await loadCodexChat(id, revision) : await loadAgentSession(provider, id, revision);
+    const snapshot = provider === 'codex' ? await loadCodexChat(id, revision) : await loadAgentSessionAsync(provider, id, revision);
     const key = `${provider}:${snapshot.sessionId ?? id}`;
     const canStop = canStopAgentSession(key);
     interruptedSessions.observe(key, Math.max(0, ...snapshot.messages.filter(m => m.role === 'user').map(m => m.timestamp)));

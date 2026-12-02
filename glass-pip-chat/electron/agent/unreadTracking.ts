@@ -2,7 +2,7 @@ import { getWindow } from '../window.js';
 import { hiddenConversation } from './codexDiscovery.js';
 import { reconcileNativeUnread } from './codexUnread.js';
 import { listRunningSessions, isManagedSessionRunning } from './runningSessions.js';
-import { loadAgentSession } from './sessions.js';
+import { loadAgentSessionAsync } from './sessions.js';
 import { loadCodexChat } from './codexHistory.js';
 import { completeUnread, chatKey, trackUnread, trackedUnread } from './unread.js';
 import type { AgentSessionSummary } from './types.js';
@@ -32,7 +32,7 @@ export function startUnreadTracking() {
         if (isManagedSessionRunning(s.provider, s.id)) { pending.delete(key); continue; }
         if (keys.has(key)) continue;
         try {
-          const snapshot = s.provider === 'codex' ? await loadCodexChat(s.id) : await loadAgentSession(s.provider, s.id);
+          const snapshot = s.provider === 'codex' ? await loadCodexChat(s.id) : await loadAgentSessionAsync(s.provider, s.id);
           if (!stopped && !snapshot.running && snapshot.messages.at(-1)?.role === 'assistant') {
             if (s.provider !== 'codex' || !await reconcileNativeUnread(snapshot.sessionId ?? s.id)) completeUnread(s.provider, snapshot.sessionId ?? s.id, 'history:' + snapshot.revision);
             pending.delete(key);

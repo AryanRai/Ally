@@ -20,7 +20,7 @@ import { promisify } from 'node:util';
 import { childEnv, launcherFor, resolveAgentBinary } from '../agent/binaries.js';
 import { listCodexChats, loadCodexChat } from '../agent/codexHistory.js';
 import { startForwardedRun } from './forwardRun.js';
-import { listAgentSessions, loadAgentSession } from '../agent/sessions.js';
+import { listAgentSessions, loadAgentSessionAsync } from '../agent/sessions.js';
 import type { AgentConfig, AgentProvider } from '../agent/types.js';
 import { assertToolSchema, handleRpc, type CallContext, type ToolDef, type ToolResult } from './protocol.js';
 import { ChatIndex, type SearchHit } from './search.js';
@@ -88,7 +88,7 @@ function agentConfig(): AgentConfig {
 }
 
 const load = async (provider: AgentProvider, id: string) => {
-  const snap = provider === 'codex' ? await loadCodexChat(id) : loadAgentSession(provider, id);
+  const snap = provider === 'codex' ? await loadCodexChat(id) : await loadAgentSessionAsync(provider, id);
   return { messages: snap.messages, cwd: snap.cwd, title: snap.title };
 };
 

@@ -4,7 +4,7 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startAgentRun, stopAgentRun } from '../agent/runner.js';
-import { loadAgentSession } from '../agent/sessions.js';
+import { loadAgentSessionAsync } from '../agent/sessions.js';
 import { loadCodexChat } from '../agent/codexHistory.js';
 import { CodexRpc } from '../agent/codexRpc.js';
 import type { AgentConfig, AgentProvider } from '../agent/types.js';
@@ -345,7 +345,7 @@ export class PerceptionEngine {
     const s = this.session;
     if (!s) return;
     try {
-      const snapshot = s.provider === 'codex' ? await loadCodexChat(s.forkedFrom ?? s.sessionId) : loadAgentSession(s.provider, s.sessionId);
+      const snapshot = s.provider === 'codex' ? await loadCodexChat(s.forkedFrom ?? s.sessionId) : await loadAgentSessionAsync(s.provider, s.sessionId);
       if (this.session !== s) return;
       s.scope = buildScope(s.title, snapshot.messages);
       if (!s.cwd && snapshot.cwd) s.cwd = snapshot.cwd;
