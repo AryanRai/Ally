@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isTutorActive, onTutorActivity } from '../../lib/tutorActivity';
 import { hexToUnitRgb, type GlowPalette } from './palette';
 import { createQuadProgram, easeOutCubic, prefersReducedMotion } from './webgl';
 
@@ -110,8 +111,19 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
     };
     window.addEventListener('resize', onResize);
 
+    // Hidden windows and fullscreen tutor boards both pause the loop; the
+    // listeners below resume it when neither is covering us anymore.
+    const paused = () => document.hidden || isTutorActive();
+    const resume = () => {
+      if (!running && !paused()) {
+        running = true;
+        frame = requestAnimationFrame(draw);
+      }
+    };
+
     const draw = (now: number) => {
       running = false;
+      if (paused()) return;
       const f = fade.current;
       const t = Math.min(1, (now - f.start) / (f.to ? FADE_IN_MS : FADE_OUT_MS));
       f.value = f.from + (f.to - f.from) * easeOutCubic(t);
@@ -142,12 +154,10 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
       frame = requestAnimationFrame(draw);
     };
     // The [active] effect calls this when the glow turns back on.
-    wake.current = () => {
-      if (!running) {
-        running = true;
-        frame = requestAnimationFrame(draw);
-      }
-    };
+    wake.current = resume;
+    const onVisibility = () => resume();
+    document.addEventListener('visibilitychange', onVisibility);
+    const offTutor = onTutorActivity(() => resume());
     running = true;
     frame = requestAnimationFrame(draw);
 
@@ -155,6 +165,8 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
       wake.current = null;
       cancelAnimationFrame(frame);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
+      offTutor();
       quad.dispose();
     };
   }, [key]);

@@ -1,5 +1,6 @@
 
 import { cn } from "@/lib/utils";
+import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity";
 import { useEffect, useRef } from "react";
 
 export type AgentAvatarProps = Omit<
@@ -149,8 +150,8 @@ const AgentAvatar = ({
     let shouldAnimate = animated && !motionQuery.matches;
 
     const draw = (time: number) => {
-      // Paused while hidden; the visibilitychange listener schedules us again.
-      if (document.hidden) {
+      // Paused while hidden or behind a tutor board; the listeners below schedule us again.
+      if (document.hidden || isTutorActive()) {
         rafRef.current = 0;
         return;
       }
@@ -260,7 +261,7 @@ const AgentAvatar = ({
     motionQuery.addEventListener("change", handleMotionChange);
 
     const handleVisibilityChange = () => {
-      if (document.hidden) {
+      if (document.hidden || isTutorActive()) {
         cancelAnimationFrame(rafRef.current);
         rafRef.current = 0;
       } else if (shouldAnimate) {
@@ -270,6 +271,18 @@ const AgentAvatar = ({
       }
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    // A fullscreen tutor board hides the window without document.hidden; pause the same way.
+    const offTutor = onTutorActivity((tutorOn) => {
+      if (tutorOn || document.hidden) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      } else if (shouldAnimate) {
+        if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+      } else {
+        draw(0); // static avatar: repaint the frame a hidden mount skipped
+      }
+    });
 
     if (shouldAnimate) {
       rafRef.current = requestAnimationFrame(draw);
@@ -281,6 +294,7 @@ const AgentAvatar = ({
       cancelAnimationFrame(rafRef.current);
       motionQuery.removeEventListener("change", handleMotionChange);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      offTutor();
     };
   }, [seed, size, animated]);
 

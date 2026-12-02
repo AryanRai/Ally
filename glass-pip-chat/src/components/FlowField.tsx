@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isTutorActive, onTutorActivity } from '../lib/tutorActivity';
 
 export type FlowFieldState = 'idle' | 'thinking' | 'streaming' | 'tool_executing' | 'speaking';
 
@@ -94,8 +95,8 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
     const tick = (now: number) => {
       running = false;
       // Reduced motion keeps the single static frame painted below; hidden
-      // pauses the loop and visibilitychange schedules it again.
-      if (reduced || document.hidden) {
+      // or an open tutor board pauses the loop and the listeners schedule it again.
+      if (reduced || document.hidden || isTutorActive()) {
         frame = 0;
         return;
       }
@@ -110,7 +111,7 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
 
     const onVisibility = () => {
       if (reduced) return;
-      if (document.hidden) {
+      if (document.hidden || isTutorActive()) {
         cancelAnimationFrame(frame);
         running = false;
       } else if (!running) {
@@ -119,12 +120,23 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // A fullscreen tutor board hides the window without document.hidden; pause the same way.
+    const offTutor = onTutorActivity((tutorOn) => {
+      if (reduced) return;
+      if (tutorOn || document.hidden) {
+        cancelAnimationFrame(frame);
+        running = false;
+      } else if (!running) {
+        schedule();
+      }
+    });
+
     const onMotion = () => {
       reduced = motionQuery?.matches ?? false;
       if (reduced) {
         cancelAnimationFrame(frame);
         running = false;
-      } else if (!running && !document.hidden) {
+      } else if (!running && !document.hidden && !isTutorActive()) {
         schedule();
       }
     };
@@ -136,6 +148,7 @@ export default function FlowField({ state }: { state: FlowFieldState }) {
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', onVisibility);
+      offTutor();
       motionQuery?.removeEventListener?.('change', onMotion);
       observer.disconnect();
     };

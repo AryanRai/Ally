@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isTutorActive, onTutorActivity } from '../../lib/tutorActivity';
 import { boostPalette, hexToUnitRgb, type GlowPalette } from './palette';
 import { createQuadProgram, prefersReducedMotion } from './webgl';
 
@@ -93,8 +94,8 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
     let frame = 0;
 
     const draw = (now: number) => {
-      // Paused while hidden; the visibilitychange listener schedules us again.
-      if (document.hidden) {
+      // Paused while hidden or behind a tutor board; the listeners below schedule us again.
+      if (document.hidden || isTutorActive()) {
         frame = 0;
         return;
       }
@@ -127,7 +128,7 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
     frame = requestAnimationFrame(draw);
 
     const onVisibility = () => {
-      if (document.hidden) {
+      if (document.hidden || isTutorActive()) {
         cancelAnimationFrame(frame);
         frame = 0;
       } else if (!frame) {
@@ -137,9 +138,21 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
     };
     document.addEventListener('visibilitychange', onVisibility);
 
+    // A fullscreen tutor board hides the window without document.hidden; pause the same way.
+    const offTutor = onTutorActivity((tutorOn) => {
+      if (tutorOn || document.hidden) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      } else if (!frame) {
+        last = 0;
+        frame = requestAnimationFrame(draw);
+      }
+    });
+
     return () => {
       cancelAnimationFrame(frame);
       document.removeEventListener('visibilitychange', onVisibility);
+      offTutor();
       quad.dispose();
     };
   }, [size, key]);
