@@ -1,23 +1,33 @@
 // The ally-chats tools: find, read and message any Claude Code / Codex chat,
 // and bring a chat to the front in Ally. Device tools (watch/phone) plug in
 // through `registerDeviceTool`.
+import type { FollowupIntent } from '../agent/followups.js';
 import type { AgentHistoryMessage, AgentProvider } from '../agent/types.js';
 import { fail, text, type CallContext, type ToolDef } from './protocol.js';
 import { chatText, type ChatIndex, type IndexedChat } from './search.js';
 
 export interface SendResult {
-  status: 'replied' | 'still_running' | 'queued' | 'unconfirmed' | 'error';
+  status: 'replied' | 'still_running' | 'queued' | 'steered' | 'unsupported' | 'unconfirmed' | 'error';
   accepted?: boolean;
   turnId?: string;
   receiptId?: string;
+  queueMayNeedManualSend?: boolean;
   reply: string;
   error?: string;
+}
+
+export interface SendOptions {
+  wait: boolean;
+  timeoutMs: number;
+  caller?: string;
+  external?: boolean;
+  intent?: FollowupIntent;
 }
 
 export interface ToolDeps {
   index: ChatIndex;
   load(provider: AgentProvider, id: string): Promise<{ messages: AgentHistoryMessage[]; cwd?: string; title?: string }>;
-  send(target: { provider: AgentProvider; id: string; cwd?: string; title: string }, message: string, opts: { wait: boolean; timeoutMs: number; caller?: string }): Promise<SendResult>;
+  send(target: { provider: AgentProvider; id: string; cwd?: string; title: string }, message: string, opts: SendOptions): Promise<SendResult>;
   open(target: { provider: AgentProvider; id: string; cwd?: string; title: string }): void;
   /** Chats replying right now, from any surface (desktop, phone, watch, the Codex and Claude apps). */
   running?(): Promise<{ provider: AgentProvider; id: string; title: string; cwd?: string; updatedAt: number }[]>;
@@ -156,6 +166,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
           provider: providerProp,
           chat_id: { type: 'string' },
           message: { type: 'string', description: 'What to send, in the user\'s voice' },
+          mode: { type: 'string', enum: ['auto', 'steer', 'queue'], default: 'auto', description: 'For an authorized Dot: auto prefers supported steering, queue waits, steer refuses if unavailable.' },
           wait_for_reply: { type: 'boolean', default: true },
           timeout_seconds: { type: 'integer', minimum: 10, maximum: 600, default: 180 },
           open_in_ally: { type: 'boolean', default: false, description: 'Also switch Ally to that chat' },
@@ -169,11 +180,15 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
         if (ctx.caller === `${provider}:${id}`) return fail('That is the chat you are in. Answer here instead of forwarding to yourself.');
         const chat = await findChat(deps, provider, id);
         const target = { provider, id, cwd: chat.cwd, title: chat.title };
+        const intent = args.mode ?? 'auto';
+        if (intent !== 'auto' && intent !== 'steer' && intent !== 'queue') return fail('Choose auto, steer or queue.');
         if (args.open_in_ally === true) deps.open(target);
         const wait = args.wait_for_reply !== false;
-        const result = await deps.send(target, message, { wait, timeoutMs: clampInt(args.timeout_seconds, 180, 10, 600) * 1000, caller: ctx.caller });
+        const result = await deps.send(target, message, { wait, timeoutMs: clampInt(args.timeout_seconds, 180, 10, 600) * 1000, caller: ctx.caller, external: ctx.external, intent });
+        if (result.status === 'unsupported') return fail(result.error ?? 'Steering is unavailable.');
         if (result.status === 'error') return fail(`Could not deliver to "${chat.title}": ${result.error}`);
         if (result.status === 'unconfirmed' || (result.status === 'still_running' && result.accepted !== true)) return fail(`Delivery to "${chat.title}" is unconfirmed. Check that chat before retrying; do not claim it was sent. ${result.error ?? ''}`);
+        if (result.status === 'steered') return text(`Sent steering to the active turn in "${chat.title}" (${provider}). The reply is continuing.`, { chat: target, status: 'steered', receiptId: result.receiptId });
         if (result.status === 'queued') return text(`Queued for "${chat.title}" (${provider}) after its current response. Not delivered to the agent yet.`, { chat: target, status: 'queued', receiptId: result.receiptId });
         if (!wait) return text(`Sent to "${chat.title}" (${provider}). Its reply will appear in that chat.`);
         if (result.status === 'still_running') return text(`Sent to "${chat.title}". It is still working; partial reply so far:\n\n${result.reply || '(nothing yet)'}\n\nThe full reply will appear in that chat.`);

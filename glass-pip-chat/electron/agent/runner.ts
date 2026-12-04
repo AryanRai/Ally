@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { childEnv, isWin, launcherFor, resolveAgentBinary } from './binaries.js';
+import { claudeAcpLaunch, runClaudeAcpTurn } from './claudeAcpRun.js';
 import { ClaudeStreamParser, StreamParser } from './parsers.js';
 import { codexAccounts } from './codexAccounts.js';
 import { runCodexTurnCycling } from './codexCycle.js';
@@ -25,13 +26,15 @@ import type { AgentEvent, AgentRobotContext, AgentRunOptions, AgentInteractionHa
 import { validateAccess, type AccessControl, type AccessScope } from './access.js';
 import type { AgentPermission } from './types.js';
 
+class SteerUnavailable extends Error {}
+
 interface ActiveRun {
   child: ChildProcess;
   cleanup: () => void;
 }
 
 const runs = new Map<string, ActiveRun>();
-const codexRuns = new Map<string, { stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl>();
+const nativeRuns = new Map<string, { stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl>();
 const managedRuns = new Map<string, { key: () => string; stop: () => void; setPermission: (permission: AgentPermission) => Promise<AccessScope>; steer: (text: string, requestId: string, intent?: FollowupIntent, images?: string[]) => Promise<FollowupMode> }>();
 let runCounter = 0;
 
@@ -129,10 +132,13 @@ export async function startAgentRun(
   }
   const publicId = `conversation-${Date.now()}-${++runCounter}`;
   let sessionId = opts.sessionId, currentId: string | undefined;
+  // Ownership lasts only across this managed run's FIFO, after a clean adapter
+  // close. A session opened from elsewhere still uses the existing Claude CLI.
+  let acpOwnedSession: string | undefined;
   let stopped = false, finished = false, ending = false;
   let queueKey = opts.ephemeral ? publicId : opts.queueKey || (sessionId ? `${opts.provider}:${sessionId}` : publicId);
   const sendQueuedNow = async (item: import('./messageQueue.js').QueuedMessage) => {
-    const live = currentId ? codexRuns.get(currentId) : undefined;
+    const live = currentId ? nativeRuns.get(currentId) : undefined;
     if (finished || stopped || ending || !live?.steer) throw queueUnavailable('Send now is unavailable here. This message stays in the queue; it can run after the response.');
     if (!await live.steer(queuedPrompt(item), item.images)) throw queueUnavailable('Send now is unavailable here. This message stays in the queue.');
     emit(publicId, { kind: 'input', text: item.text, mode: 'steered', queuedId: item.id });
@@ -160,6 +166,8 @@ export async function startAgentRun(
     ending = false;
     currentId = undefined;
     if (opts.provider === 'codex') markAllyCodexTurn(sessionId);
+    const ownedSession = acpOwnedSession;
+    acpOwnedSession = undefined;
     const id = await startTrackedRun({ ...opts, prompt, sessionId, images: initial ? opts.images : images }, (_id, event) => {
       if (finished) return;
       // The Codex-app limit watcher must leave Ally's own turns to codexCycle.
@@ -205,7 +213,7 @@ export async function startAgentRun(
         trackRunningSession(publicId, summary());
         emit(publicId, event);
       }
-    }, binOverride, interact, interactionSurface);
+    }, binOverride, interact, interactionSurface, ownedSession, id => { acpOwnedSession = id; });
     currentId = id;
     if (stopped) stopAgentRun(id);
   };
@@ -217,7 +225,7 @@ export async function startAgentRun(
       if (finished || stopped || ending) throw Error('The reply is finishing. Try changing access again.');
       if (opts.provider === 'codex' && !currentId) throw Error('Still connecting. Try changing access once the reply starts.');
       const operation = (async () => {
-        const live = currentId ? codexRuns.get(currentId) : undefined;
+        const live = currentId ? nativeRuns.get(currentId) : undefined;
         const scope = live?.setPermission ? await live.setPermission(permission) : 'next_message';
         // Queued follow-ups inherit the explicitly selected access, without replaying input.
         opts = { ...opts, permission };
@@ -229,9 +237,9 @@ export async function startAgentRun(
     steer: (text, requestId, intent = 'auto', images) => receipts.submit(requestId, text, async () => {
       if (finished || stopped || ending) throw new Error('This response has finished. Send your input as a new message.');
       const operation = (async (): Promise<FollowupMode> => {
-        const live = currentId ? codexRuns.get(currentId) : undefined;
+        const live = currentId ? nativeRuns.get(currentId) : undefined;
         if (intent !== 'queue' && live?.steer && await live.steer(text, images)) { emit(publicId, { kind: 'input', text, mode: 'steered' }); return 'steered'; }
-        if (intent === 'steer') throw new Error('Steer now is unavailable on this connection. Your draft is kept; choose Queue to send after this response.');
+        if (intent === 'steer') throw new SteerUnavailable('Steer now is unavailable on this connection. Your draft is kept; choose Queue to send after this response.');
         // Unsupported connections continue in the same session after this response.
         messageQueue.enqueue(queueKey, { id: requestId, text, images });
         emit(publicId, { kind: 'input', text, mode: 'queued' });
@@ -254,6 +262,19 @@ export async function steerAgentRun(runId: string, text: string, requestId: stri
   return run.steer(text, requestId, intent, images);
 }
 
+/** Bridge calls only a uniquely identified, already managed turn. Never connects,
+ * resumes, or stops a different provider session to deliver steering. */
+export async function trySteerManagedSession(key: string, text: string, requestId: string): Promise<boolean> {
+  const matches = [...managedRuns.values()].filter(run => run.key() === key);
+  if (matches.length !== 1) return false;
+  try {
+    return await matches[0].steer(text, requestId, 'steer') === 'steered';
+  } catch (error) {
+    if (error instanceof SteerUnavailable) return false;
+    throw error; // A transport failure may have delivered the input. Never replay it.
+  }
+}
+
 export async function changeAgentSessionAccess(key: string, permission: AgentPermission): Promise<AccessScope | undefined> {
   validateAccess(permission);
   const run = [...managedRuns.values()].find(run => run.key() === key);
@@ -266,6 +287,8 @@ async function startTrackedRun(
   binOverride?: string,
   interact?: AgentInteractionHandler,
   interactionSurface: 'watch' | 'desktop' = 'watch',
+  acpOwnedSession?: string,
+  onAcpComplete?: (sessionId: string) => void,
 ): Promise<string> {
   // One attempt on one account; codexCycle moves the same chat to the next account on a usage limit.
   const startCodex = (o: AgentRunOptions, e: (ev: AgentEvent) => void, bin?: string) => o.codexDesktop && o.sessionId && !o.ephemeral
@@ -275,11 +298,11 @@ async function startTrackedRun(
   if (opts.provider === 'codex' && opts.codexDesktop && opts.sessionId && !opts.ephemeral) {
     const runId = `run-${Date.now()}-${++runCounter}`;
     const run = runCodexTurnCycling(opts, ev => {
-      if (ev.kind === 'done') codexRuns.delete(runId);
+      if (ev.kind === 'done') nativeRuns.delete(runId);
       if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
       emit(runId, ev);
     }, (o, e) => startCodex(o, e));
-    codexRuns.set(runId, run);
+    nativeRuns.set(runId, run);
     return runId;
   }
   const bin = await resolveAgentBinary(opts.provider, binOverride);
@@ -295,11 +318,23 @@ async function startTrackedRun(
   const runId = `run-${Date.now()}-${++runCounter}`;
   if (opts.provider === 'codex') {
     const run = runCodexTurnCycling(opts, ev => {
-      if (ev.kind === 'done') codexRuns.delete(runId);
+      if (ev.kind === 'done') nativeRuns.delete(runId);
       if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
       emit(runId, ev);
     }, (o, e) => startCodex(o, e, bin));
-    codexRuns.set(runId, run);
+    nativeRuns.set(runId, run);
+    return runId;
+  }
+  const acpLaunch = claudeAcpLaunch(opts, process.env, acpOwnedSession);
+  if (acpLaunch) {
+    const run = runClaudeAcpTurn(opts, acpLaunch, childEnv(), ev => {
+      if (ev.kind === 'done') {
+        nativeRuns.delete(runId);
+        if (ev.sessionId && !ev.isError && !ev.stopped && ev.delivery === 'accepted') onAcpComplete?.(ev.sessionId);
+      }
+      emit(runId, ev);
+    });
+    nativeRuns.set(runId, run);
     return runId;
   }
   const launch = claudeResumeLaunch(opts.cwd, opts.sessionId);
@@ -392,7 +427,7 @@ export function stopAgentRun(runId: string): boolean {
   const managed = managedRuns.get(runId);
   if (managed) { managed.stop(); return true; }
   finishRunningSession(runId);
-  const codex = codexRuns.get(runId);
+  const codex = nativeRuns.get(runId);
   if (codex) { codex.stop(); return true; }
   const run = runs.get(runId);
   if (!run) return false;
@@ -410,6 +445,6 @@ export function stopAgentRun(runId: string): boolean {
 
 export function stopAllAgentRuns(): void {
   for (const run of managedRuns.values()) run.stop();
-  for (const [id, run] of codexRuns) { finishRunningSession(id); run.stop(); }
+  for (const [id, run] of nativeRuns) { finishRunningSession(id); run.stop(); }
   for (const id of [...runs.keys()]) stopAgentRun(id);
 }
