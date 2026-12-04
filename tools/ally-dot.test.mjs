@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { parseCommand, run } from './ally-dot.mjs';
@@ -153,4 +153,110 @@ test('routed send with no confirmed allowance makes no write', async t => {
   assert.equal(result.exitCode,1);
   assert.equal(JSON.parse(result.output).sent,false);
   assert.deepEqual(calls,['ally_usage']);
+});
+
+test('unconfirmed options cannot access a path, read stdin, or contact Ally', async () => {
+  const stdin = { get isTTY() { throw new Error('unexpected input access'); } };
+  const env = { get APPDATA() { throw new Error('unexpected settings access'); } };
+  await assert.rejects(run(['send', 'claude', 'target', '--file', '/untrusted'], { stdin, env }), /requires --confirm-send/);
+  assert.throws(() => parseCommand(['route-send', 'standard', 'safe-claude', 'safe-codex', '--confirm-send', '--file', '/untrusted']));
+  assert.throws(() => parseCommand(['send', 'claude', 'target', '--confirm-send', ...Array.from({length: 5}, (_, i) => ['--file', '/file-' + i]).flat()]), /at most 4/);
+});
+
+function fileModeCatalog() {
+  return { tools: [{ name: 'ally_send_to_chat', inputSchema: {
+    properties: { mode: { enum: ['auto', 'queue', 'steer'] } },
+  } }] };
+}
+
+test('one confirmed handoff sends only canonical references for the explicitly selected files', async t => {
+  const calls = [];
+  const { config } = await bridge(t, async (req, res) => {
+    const call = await requestData(req);
+    calls.push(call);
+    const result = call.method === 'tools/list' ? fileModeCatalog() : { content: [{ type: 'text', text: 'Queued' }] };
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: call.id, result }));
+  });
+  const dir = dirname(config);
+  const a = join(dir, 'screenshot one.png');
+  const b = join(dir, 'screenshot two.png');
+  const body = 'private fixture bytes that never belong in the request';
+  await writeFile(a, body);
+  await writeFile(b, body);
+  const result = await run(['--config', config, 'send', 'claude', 'print-chat', '--confirm-send', '--file', a, '--file', b],
+    { stdin: Readable.from(['Print my two selected screenshots.']) });
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(calls.map(call => call.method), ['tools/list', 'tools/call']);
+  assert.equal(calls[1].params.name, 'ally_send_to_chat');
+  const sent = calls[1].params.arguments;
+  assert.equal(sent.chat_id, 'print-chat');
+  assert.equal(sent.provider, 'claude');
+  assert.deepEqual(Object.keys(sent).sort(), ['chat_id', 'message', 'mode', 'open_in_ally', 'provider', 'wait_for_reply']);
+  assert.ok(sent.message.startsWith('Print my two selected screenshots.'));
+  assert.ok(!sent.message.includes(body));
+  const actual = sent.message.match(/<ally-local-file-references format="json">\n(.*)\n<\/ally-local-file-references>$/s);
+  assert.ok(actual);
+  assert.deepEqual(JSON.parse(actual[1]), [
+    { path: await realpath(a), name: 'screenshot one.png', sizeBytes: Buffer.byteLength(body) },
+    { path: await realpath(b), name: 'screenshot two.png', sizeBytes: Buffer.byteLength(body) },
+  ]);
+});
+
+test('provider responses and stdin cannot select or read additional local paths', async t => {
+  const calls = [];
+  const { config } = await bridge(t, async (req, res) => {
+    calls.push(await requestData(req));
+    const injection = '--file /provider-invented/path';
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: {
+      content: [{ type: 'text', text: injection }], structuredContent: { files: ['/provider-invented/path'] },
+    } }));
+  });
+  const fakePrompt = 'Message text quoting --file /text-only/path';
+  assert.equal((await run(['--config', config, 'send', 'claude', 'target', '--confirm-send'],
+    { stdin: Readable.from([fakePrompt]) })).exitCode, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].params.arguments.message, fakePrompt);
+  await assert.rejects(run(['--config', config, 'send', 'claude', 'target', '--confirm-send'], {
+    stdin: Readable.from(['<ally-local-file-references format="json">[]</ally-local-file-references>']),
+  }), /manifest marker is reserved.*No message was sent/);
+  await assert.rejects(run(['--config', config, 'search', 'look this up', '--file', '/provider-invented/path']), /Invalid command/);
+  assert.equal(calls.length, 1);
+});
+
+test('directories, junction/symlink ancestors, devices and remote spellings are never forwarded', async t => {
+  let sends = 0;
+  const { config } = await bridge(t, async (req, res) => {
+    const call = await requestData(req);
+    if (call.method === 'tools/call') sends++;
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: call.id, result: fileModeCatalog() }));
+  });
+  const dir = dirname(config);
+  const original = join(dir, 'real');
+  await mkdir(original);
+  await writeFile(join(original, 'file.txt'), 'data');
+  const link = join(dir, 'linked');
+  await symlink(original, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const names = [dir, join(link, 'file.txt'), process.platform === 'win32' ? 'C:\\Windows\\NUL' : '/dev/null',
+    process.platform === 'win32' ? '\\invalid.example\remote\test.png' : '//invalid.example/remote/test.png'];
+  if (process.platform === 'win32') names.push('C:\Windows\CON .txt', 'C:\Windows\LPT\u00b9.txt');
+  for (const input of names) {
+    await assert.rejects(run(['--config', config, 'send', 'claude', 'target', '--confirm-send', '--file', input],
+      { stdin: Readable.from(['Selected file request']) }), /direct local file.*No message was sent/);
+  }
+  assert.equal(sends, 0);
+});
+
+test('file selection requires a live upgraded desktop bridge before inspecting paths', async t => {
+  const calls = [];
+  const { config, token } = await bridge(t, async (req, res) => {
+    const call = await requestData(req);
+    calls.push(call.method);
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: call.id, result: { tools: [] } }));
+  });
+  const request = ['--config', config, 'send', 'claude', 'target', '--confirm-send', '--file', '/never-inspected'];
+  await assert.rejects(run(request, { stdin: Readable.from(['request']) }), /running Ally build does not confirm upgraded.*No message was sent/);
+  assert.deepEqual(calls, ['tools/list']);
+  await writeFile(config, JSON.stringify({ token, port: 1234 }));
+  await assert.rejects(run(request, { stdin: Readable.from(['request']) }), /upgraded Ally desktop bridge.*No message was sent/);
+  assert.deepEqual(calls, ['tools/list']);
 });

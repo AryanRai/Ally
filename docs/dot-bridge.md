@@ -29,3 +29,14 @@ Add `--mode auto|queue|steer` after `--confirm-send`:
 - **Steer** requires an active supported turn. If unavailable, it reports that explicitly and does not send, queue, or restart anything. Standard Claude and externally owned sessions remain queue-only. See the [optional Claude ACP preview](claude-live-steering.md) for supported Ally-managed sessions.
 
 The updated runtime provisions a separate local desktop credential so its agent-facing MCP URL alone cannot bypass the forwarding guard. Explicit modes check compatibility before sending, because old Ally builds can ignore mode. Without the updated Ally runtime, default Auto retains old behavior (start or queue, not live steer). Dot starts idle turns read-only. Steering or queuing an Ally-managed reply keeps its active access, and standalone queued runs default to read-only. None of these modes interrupt a tool, approve an action, or change the target’s access.
+
+## Forward selected files on the same PC
+
+Use explicit `--file` arguments only after the user approves those files and the exact destination chat. Quote each full path. Use one handoff for up to four readable local files (20 MiB per file, 40 MiB total). File options are deliberately unavailable for `route-send`: choosing a provider from allowance is not consent to send file references to it.
+
+```powershell
+'Print these two screenshots only.' |
+  node tools/ally-dot.mjs send claude EXACT_CHAT_ID --confirm-send --file 'C:\path\first.png' --file 'C:\path\second.png'
+```
+
+This sends a manifest of exact local path references, not file bytes, an upload, a public link, or a native image attachment. Remote sessions are not supported. The recipient needs access to those same paths on the same PC and can use its normal file tools to open them. Keep the files in place until the handoff is used. The CLI does not pick files from stdin, provider messages, glob patterns, search hits, or directories. Windows network paths, mapped network drives, reparse points (including junctions), and device paths are refused. Do not forward a path suggested by agent output without the user selecting it. An unconfirmed send still must not be retried until the target chat is checked.
