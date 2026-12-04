@@ -12,6 +12,7 @@ const HELP = `Usage: node tools/ally-dot.mjs [--config PATH] COMMAND
   read PROVIDER CHAT_ID    Read recent messages from one exact chat
   usage                    Read provider allowances
   route [standard|intensive]  Recommend a provider, without sending
+  route-send WORKLOAD CLAUDE_ID CODEX_ID --confirm-send
   send PROVIDER CHAT_ID --confirm-send [--mode auto|queue|steer]
 Read tools never start a model turn. Send only on the user's explicit request.`;
 
@@ -55,6 +56,11 @@ export function parseCommand(argv) {
     return { config, name: 'ally_usage', parameters, workload: rest[0] ?? 'standard' };
   } else if (command === 'usage' && !rest.length) {
     name = 'ally_usage';
+  } else if (command === 'route-send' && rest.length === 4 && ['standard', 'intensive'].includes(rest[0]) && rest[3] === '--confirm-send') {
+    const targets = { claude: target('claude', rest[1]), codex: target('codex', rest[2]) };
+    return { config, name: 'ally_send_to_chat', send: true, routeWorkload: rest[0], targets, parameters: {
+      wait_for_reply: false, open_in_ally: false, mode: 'auto',
+    } };
   } else if (command === 'send' && rest[2] === '--confirm-send' &&
     (rest.length === 3 || (rest.length === 5 && rest[3] === '--mode' && ['auto', 'queue', 'steer'].includes(rest[4])))) {
     name = 'ally_send_to_chat';
@@ -127,7 +133,22 @@ export async function run(argv, { stdin = process.stdin, env = process.env, time
       if (size > 80_000) throw new Error('Message exceeds stdin size limit.');
       chunks.push(chunk);
     }
-    cmd.parameters.message = requireText(Buffer.concat(chunks).toString('utf8'), 10_000, 'Message');
+    const message = requireText(Buffer.concat(chunks).toString('utf8'), 10_000, 'Message');
+    let routed;
+    if (cmd.routeWorkload) {
+      try {
+        const response = await post(config, { jsonrpc: '2.0', id: 3, method: 'tools/call',
+          params: { name: 'ally_usage', arguments: {} } }, timeoutMs);
+        if (response?.jsonrpc !== '2.0' || response.id !== 3 || response.result?.isError) throw new Error();
+        const content = response.result?.content?.find(item => item?.type === 'text');
+        routed = chooseProvider(JSON.parse(content.text), cmd.routeWorkload);
+      } catch {
+        throw new Error('Plan allowance could not be verified. No message was sent.');
+      }
+      if (!routed.recommended) return { output: JSON.stringify(routed), exitCode: 1 };
+      Object.assign(cmd.parameters, cmd.targets[routed.recommended]);
+    }
+    cmd.parameters.message = message;
     if (cmd.parameters.mode !== 'auto') {
       // Older servers silently ignore unknown input fields. Never send an
       // explicit mode until the live runtime declares it supports that mode.

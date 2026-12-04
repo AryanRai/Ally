@@ -115,3 +115,42 @@ test('route reads allowance exactly once and never invokes a send tool', async t
   assert.equal(JSON.parse(result.output).sent, false);
   assert.deepEqual(calls.map(x => x.params.name), ['ally_usage']);
 });
+
+test('an opt-in routed send chooses one approved chat and never retries', async t => {
+  const calls = [];
+  const { config } = await bridge(t, async (req, res) => {
+    const call = await requestData(req);
+    calls.push(call);
+    if (call.params.name === 'ally_usage') {
+      const checkedAt = new Date().toISOString();
+      const usage = {
+        claude: { status: 'allowed', stale: false, allowanceAvailable: true,
+          observation: { status: 'allowed', checkedAt, usedPercent: 55, usingOverage: false } },
+        codex: { status: 'available', checkedAt, windows: [{ remainingPercent: 60 }] },
+      };
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text: JSON.stringify(usage) }] } }));
+    } else {
+      res.end('not a valid delivery acknowledgement');
+    }
+  });
+  assert.throws(() => parseCommand(['route-send','intensive','claude-id','codex-id']));
+  await assert.rejects(run(['--config',config,'route-send','intensive','claude-id','codex-id','--confirm-send'],
+    { stdin: Readable.from(['Approved work']) }), /unconfirmed.*No retry/);
+  assert.deepEqual(calls.map(x => x.params.name), ['ally_usage','ally_send_to_chat']);
+  assert.deepEqual(calls[1].params.arguments, { provider:'claude', chat_id:'claude-id',
+    message:'Approved work', mode:'auto', wait_for_reply:false, open_in_ally:false });
+});
+
+test('routed send with no confirmed allowance makes no write', async t => {
+  const calls = [];
+  const { config } = await bridge(t, async (req, res) => {
+    const call = await requestData(req);
+    calls.push(call.params.name);
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: call.id, result: { content: [{ type: 'text', text: '{}' }] } }));
+  });
+  const result = await run(['--config',config,'route-send','intensive','claude-id','codex-id','--confirm-send'],
+    { stdin: Readable.from(['Approved work']) });
+  assert.equal(result.exitCode,1);
+  assert.equal(JSON.parse(result.output).sent,false);
+  assert.deepEqual(calls,['ally_usage']);
+});
