@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { forwardDelivery } from './forwardDelivery.js';
+import { deliverForwardInput } from './forwardInput.js';
+import { trySteerManagedSession } from '../agent/runner.js';
+import type { SendOptions } from './tools.js';
 import { usageTool } from './usage.js';
 import { readProviderUsage } from '../agent/providerUsage.js';
 import { listRunningSessions } from '../agent/runningSessions.js';
@@ -38,7 +41,7 @@ export function chatServerPort(port: unknown): number {
 }
 const MAX_BODY = 1024 * 1024;
 
-interface Persisted { token: string; port: number }
+interface Persisted { token: string; port: number; desktopToken: string }
 interface OpenRequest { provider: AgentProvider; sessionId: string; title: string; cwd?: string }
 
 let state: { token: string; port: number; listening: boolean } | null = null;
@@ -105,25 +108,39 @@ export async function searchChats(query: unknown, limit = 20): Promise<{ hits: S
   return { hits: index.search(q, { limit: Math.max(1, Math.min(30, Math.floor(limit) || 20)) }), pending: index.pending };
 }
 
-async function send(target: { provider: AgentProvider; id: string; cwd?: string; title: string }, message: string, opts: { wait: boolean; timeoutMs: number; caller?: string }): Promise<SendResult> {
+async function send(target: { provider: AgentProvider; id: string; cwd?: string; title: string }, message: string, opts: SendOptions): Promise<SendResult> {
   const key = `${target.provider}:${target.id}`;
-  if (forwarding.has(key)) return { status: 'error', reply: '', error: 'that chat is still answering a forwarded message' };
+
   if (opts.caller && forwarding.has(opts.caller)) return { status: 'error', reply: '', error: 'a forwarded turn cannot forward again' };
   const from = opts.caller ? index.get(opts.caller.split(':')[0] as AgentProvider, opts.caller.slice(opts.caller.indexOf(':') + 1))?.title : undefined;
   const prompt = `[Forwarded by Ally at the user's request${from ? ` from the chat "${from}"` : ''}. Your reply is relayed back to the user; answer here, and ask them anything you need.]\n\n${message}`;
   const cfg = agentConfig();
-  if ((await listRunningSessions()).some(s => s.provider === target.provider && s.id === target.id)) {
-    const receiptId = randomUUID();
-    messageQueue.enqueue(key, { id: receiptId, text: prompt, permission: cfg.permission });
-    return { status: 'queued', reply: '', receiptId };
-  }
-  // Another request can arrive while native running-session discovery is pending.
-  if (forwarding.has(key)) return { status: 'error', reply: '', error: 'that chat is still answering a forwarded message' };
-  forwarding.add(key);
-  return forwardDelivery(emit => startForwardedRun({ provider: target.provider, prompt, title: target.title, cwd: target.cwd || cfg.defaultCwd,
-    sessionId: target.id, permission: cfg.permission, codexDesktop: cfg.codexDesktop === true },
-    (_runId, event) => emit(event), target.provider === 'claude' ? cfg.claudePath : cfg.codexPath),
-    opts.wait, opts.timeoutMs, () => forwarding.delete(key));
+  const external = opts.external === true && !opts.caller;
+  const listedBusy = messageQueue.managed(key) ||
+    (await listRunningSessions()).some(s => s.provider === target.provider && s.id === target.id);
+  // The live ownership and loop guard can change during native activity discovery.
+  if (opts.caller && forwarding.has(opts.caller)) return { status: 'error', reply: '', error: 'a forwarded turn cannot forward again' };
+  const receiptId = randomUUID();
+  return deliverForwardInput({
+    intent: opts.intent ?? 'auto', external, forwardedTarget: forwarding.has(key),
+    busy: listedBusy || messageQueue.managed(key) || messageQueue.snapshot(key).items.length > 0,
+    receiptId,
+    steer: () => trySteerManagedSession(key, prompt, receiptId),
+    // A separately owned turn may be drained by the companion bridge; never give
+    // that continuation broader permissions than the destination's live runner.
+    queue: () => {
+      const managed = messageQueue.managed(key);
+      messageQueue.enqueue(key, { id: receiptId, text: prompt, permission: external ? 'readonly' : cfg.permission });
+      return { mayNeedManualSend: !managed };
+    },
+    start: () => {
+      forwarding.add(key);
+      return forwardDelivery(emit => startForwardedRun({ provider: target.provider, prompt, title: target.title, cwd: target.cwd || cfg.defaultCwd,
+        sessionId: target.id, permission: external ? 'readonly' : cfg.permission, codexDesktop: cfg.codexDesktop === true },
+        (_runId, event) => emit(event), target.provider === 'claude' ? cfg.claudePath : cfg.codexPath),
+        opts.wait, opts.timeoutMs, () => forwarding.delete(key));
+    },
+  });
 }
 
 let getWin: () => BrowserWindow | null = () => null;
@@ -160,11 +177,13 @@ function persisted(): Persisted {
     const p = JSON.parse(fs.readFileSync(file, 'utf8')) as Persisted;
     if (typeof p.token === 'string' && p.token.length >= 32) {
       const port = chatServerPort(p.port);
-      if (port !== p.port) fs.writeFileSync(file, JSON.stringify({ ...p, port }, null, 2), { mode: 0o600 });
-      return { ...p, port };
+      const desktopToken = typeof p.desktopToken === 'string' && /^[a-f0-9]{48}$/.test(p.desktopToken) && p.desktopToken !== p.token
+        ? p.desktopToken : randomBytes(24).toString('hex');
+      if (port !== p.port || desktopToken !== p.desktopToken) fs.writeFileSync(file, JSON.stringify({ ...p, port, desktopToken }, null, 2), { mode: 0o600 });
+      return { ...p, port, desktopToken };
     }
   } catch { /* first run */ }
-  const fresh = { token: randomBytes(24).toString('hex'), port: DEFAULT_PORT };
+  const fresh = { token: randomBytes(24).toString('hex'), port: DEFAULT_PORT, desktopToken: randomBytes(24).toString('hex') };
   fs.writeFileSync(file, JSON.stringify(fresh, null, 2), { mode: 0o600 });
   return fresh;
 }
@@ -178,7 +197,7 @@ function savePort(port: number): void {
 const sameToken = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 /** Request gate, exported for tests: local host only, no browsers, right token. */
-export function authorize(req: { method?: string; url?: string; headers: Record<string, string | string[] | undefined> }, token: string, port: number): { ok: true; caller?: string } | { ok: false; status: number } {
+export function authorize(req: { method?: string; url?: string; headers: Record<string, string | string[] | undefined> }, token: string, port: number, desktopToken?: string): { ok: true; caller?: string; external?: boolean } | { ok: false; status: number } {
   if (req.headers.origin) return { ok: false, status: 403 };
   const host = String(req.headers.host ?? '');
   if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return { ok: false, status: 403 };
@@ -186,6 +205,11 @@ export function authorize(req: { method?: string; url?: string; headers: Record<
   const m = /^\/mcp\/([a-f0-9]+)\/?$/.exec(url.pathname);
   if (!m || !sameToken(m[1], token)) return { ok: false, status: 404 };
   const caller = url.searchParams.get('caller') ?? undefined;
+  const externalToken = req.headers['x-ally-desktop-token'];
+  if (!url.searchParams.has('caller') && url.searchParams.get('client') === 'dot' && desktopToken) {
+    return typeof externalToken === 'string' && /^[a-f0-9]{48}$/.test(externalToken) && sameToken(externalToken, desktopToken)
+      ? { ok: true, external: true } : { ok: false, status: 403 };
+  }
   return { ok: true, caller: caller && /^(claude|codex):[\w.-]{1,200}$/.test(caller) ? caller : undefined };
 }
 
@@ -202,7 +226,7 @@ function listen(server: http.Server, port: number): Promise<number> {
 async function startServer(): Promise<void> {
   const saved = persisted();
   const server = http.createServer((req, res) => {
-    const gate = authorize(req, saved.token, state?.port ?? saved.port);
+    const gate = authorize(req, saved.token, state?.port ?? saved.port, saved.desktopToken);
     if ("status" in gate) { res.writeHead(gate.status).end(); return; }
     if (req.method === 'DELETE') { res.writeHead(200).end(); return; }
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }).end(); return; }
@@ -216,7 +240,7 @@ async function startServer(): Promise<void> {
       const controller = new AbortController();
       const disconnected = () => { if (!res.writableEnded) controller.abort(); };
       res.once('close', disconnected);
-      const ctx: CallContext = { caller: gate.caller, signal: controller.signal };
+      const ctx: CallContext = { caller: gate.caller, external: gate.external, signal: controller.signal };
       const msgs = Array.isArray(body) ? body : [body];
       const replies = (await Promise.all(msgs.map(m => handleRpc(m, tools, ctx, SERVER_INSTRUCTIONS)))).filter(Boolean);
       res.removeListener('close', disconnected);

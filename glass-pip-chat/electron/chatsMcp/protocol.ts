@@ -22,6 +22,7 @@ export interface ToolDef {
 export interface CallContext {
   /** "provider:id" of the chat whose agent is calling, when Ally knows it */
   caller?: string;
+  external?: boolean;
   signal?: AbortSignal;
 }
 

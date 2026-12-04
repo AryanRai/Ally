@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { interruptedSessions, RESUME_PROMPT } from './interrupted';
-import { startAgentRun, steerAgentRun, stopAgentRun, stopAllAgentRuns, stopAgentSession, canStopAgentSession } from './runner';
+import { startAgentRun, steerAgentRun, trySteerManagedSession, stopAgentRun, stopAllAgentRuns, stopAgentSession, canStopAgentSession } from './runner';
 import { runCodexTurn } from './codexRun';
 import { messageQueue } from './messageQueue';
 import type { AgentEvent, AgentRunOptions } from './types';
@@ -23,6 +23,26 @@ function setup(native = false) {
   return turns;
 }
 describe('input during an active response', () => {
+  it('bridge steering binds to the exact managed session and never interrupts', async () => {
+    const turns = setup(true);
+    await startAgentRun(opts, vi.fn());
+    await startAgentRun({ ...opts, sessionId: 'other-session' }, vi.fn());
+    expect(await trySteerManagedSession('claude:' + opts.sessionId, 'other provider', 'bad')).toBe(false);
+    expect(await trySteerManagedSession('codex:' + opts.sessionId, 'guidance', 'exact')).toBe(true);
+    expect(turns[0].steer).toHaveBeenCalledExactlyOnceWith('guidance', undefined);
+    expect(turns[1].steer).not.toHaveBeenCalled();
+    expect(turns.every(turn => !turn.stop.mock.calls.length)).toBe(true);
+  });
+  it('bridge steering distinguishes not supported from an uncertain delivery', async () => {
+    const turns = setup(false);
+    await startAgentRun(opts, vi.fn());
+    const key = 'codex:' + opts.sessionId;
+    expect(await trySteerManagedSession(key, 'guidance', 'unsupported')).toBe(false);
+    turns[0].steer.mockRejectedValue(new Error('transport lost'));
+    await expect(trySteerManagedSession(key, 'guidance', 'uncertain')).rejects.toThrow('transport lost');
+    expect(messageQueue.snapshot(key).items).toEqual([]);
+    expect(turns[0].stop).not.toHaveBeenCalled();
+  });
   it('uses edits, cancellation and reordered individual turns from any surface', async () => {
     const turns=setup(); const id=await startAgentRun(opts,vi.fn()); const key=`codex:${opts.sessionId}`;
     await steerAgentRun(id,'first','one','queue',['one.png']);

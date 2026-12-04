@@ -25,6 +25,8 @@ import type { AgentEvent, AgentRobotContext, AgentRunOptions, AgentInteractionHa
 import { validateAccess, type AccessControl, type AccessScope } from './access.js';
 import type { AgentPermission } from './types.js';
 
+class SteerUnavailable extends Error {}
+
 interface ActiveRun {
   child: ChildProcess;
   cleanup: () => void;
@@ -231,7 +233,7 @@ export async function startAgentRun(
       const operation = (async (): Promise<FollowupMode> => {
         const live = currentId ? codexRuns.get(currentId) : undefined;
         if (intent !== 'queue' && live?.steer && await live.steer(text, images)) { emit(publicId, { kind: 'input', text, mode: 'steered' }); return 'steered'; }
-        if (intent === 'steer') throw new Error('Steer now is unavailable on this connection. Your draft is kept; choose Queue to send after this response.');
+        if (intent === 'steer') throw new SteerUnavailable('Steer now is unavailable on this connection. Your draft is kept; choose Queue to send after this response.');
         // Unsupported connections continue in the same session after this response.
         messageQueue.enqueue(queueKey, { id: requestId, text, images });
         emit(publicId, { kind: 'input', text, mode: 'queued' });
@@ -252,6 +254,19 @@ export async function steerAgentRun(runId: string, text: string, requestId: stri
   if (!run) throw new Error('This response is no longer active. Send your input as a new message.');
   if (!['auto', 'steer', 'queue'].includes(intent)) throw new Error('Invalid input mode');
   return run.steer(text, requestId, intent, images);
+}
+
+/** Bridge calls only a uniquely identified, already managed turn. Never connects,
+ * resumes, or stops a different provider session to deliver steering. */
+export async function trySteerManagedSession(key: string, text: string, requestId: string): Promise<boolean> {
+  const matches = [...managedRuns.values()].filter(run => run.key() === key);
+  if (matches.length !== 1) return false;
+  try {
+    return await matches[0].steer(text, requestId, 'steer') === 'steered';
+  } catch (error) {
+    if (error instanceof SteerUnavailable) return false;
+    throw error; // A transport failure may have delivered the input. Never replay it.
+  }
 }
 
 export async function changeAgentSessionAccess(key: string, permission: AgentPermission): Promise<AccessScope | undefined> {

@@ -9,7 +9,7 @@ const HELP = `Usage: node tools/ally-dot.mjs [--config PATH] COMMAND
   search "keywords"        Search chats
   read PROVIDER CHAT_ID    Read recent messages from one exact chat
   usage                    Read provider allowances
-  send PROVIDER CHAT_ID --confirm-send  Forward one message from stdin
+  send PROVIDER CHAT_ID --confirm-send [--mode auto|queue|steer]
 Read tools never start a model turn. Send only on the user's explicit request.`;
 
 const requireText = (text, max, label) => {
@@ -50,9 +50,10 @@ export function parseCommand(argv) {
     parameters = target(...rest);
   } else if (command === 'usage' && !rest.length) {
     name = 'ally_usage';
-  } else if (command === 'send' && rest.length === 3 && rest[2] === '--confirm-send') {
+  } else if (command === 'send' && rest[2] === '--confirm-send' &&
+    (rest.length === 3 || (rest.length === 5 && rest[3] === '--mode' && ['auto', 'queue', 'steer'].includes(rest[4])))) {
     name = 'ally_send_to_chat';
-    parameters = { ...target(...rest), wait_for_reply: false, open_in_ally: false };
+    parameters = { ...target(...rest), wait_for_reply: false, open_in_ally: false, mode: rest[4] ?? 'auto' };
   } else {
     throw new Error('Invalid command. Use --help. Sending requires --confirm-send and a message on stdin.');
   }
@@ -61,9 +62,9 @@ export function parseCommand(argv) {
 
 async function loadConfig(path) {
   try {
-    const { token, port } = JSON.parse(await readFile(path, 'utf8'));
+    const { token, port, desktopToken } = JSON.parse(await readFile(path, 'utf8'));
     if (!/^[0-9a-f]{32,128}$/.test(token ?? '') || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error();
-    return { token, port };
+    return { token, port, desktopToken: typeof desktopToken === 'string' && /^[a-f0-9]{48}$/.test(desktopToken) && desktopToken !== token ? desktopToken : undefined };
   } catch {
     throw new Error('Cannot read Ally’s local bridge settings. Start Ally or specify its settings file with --config.');
   }
@@ -71,15 +72,15 @@ async function loadConfig(path) {
 
 // Ally's HTTP transport is stateless and uses direct JSON responses. Connect
 // only to literal loopback, never follow redirects, and send exactly once.
-function post({ token, port }, message, timeoutMs) {
+function post({ token, port, desktopToken }, message, timeoutMs) {
   return new Promise((accept, reject) => {
     const body = JSON.stringify(message);
     const invalid = () => new Error('The local Ally bridge returned an invalid response.');
     const req = request({
-      hostname: '127.0.0.1', port, path: '/mcp/' + token, method: 'POST', agent: false,
+      hostname: '127.0.0.1', port, path: '/mcp/' + token + '?client=dot', method: 'POST', agent: false,
       headers: {
         'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
-        'Content-Length': Buffer.byteLength(body),
+        'Content-Length': Buffer.byteLength(body), ...(desktopToken ? { 'X-Ally-Desktop-Token': desktopToken } : {}),
       },
       signal: AbortSignal.timeout(timeoutMs),
     }, res => {
@@ -121,7 +122,17 @@ export async function run(argv, { stdin = process.stdin, env = process.env, time
       if (size > 80_000) throw new Error('Message exceeds stdin size limit.');
       chunks.push(chunk);
     }
-    cmd.parameters.message = requireText(Buffer.concat(chunks).toString('utf8'), 20_000, 'Message');
+    cmd.parameters.message = requireText(Buffer.concat(chunks).toString('utf8'), 10_000, 'Message');
+    if (cmd.parameters.mode !== 'auto') {
+      // Older servers silently ignore unknown input fields. Never send an
+      // explicit mode until the live runtime declares it supports that mode.
+      const catalog = await post(config, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, timeoutMs);
+      const tools = catalog?.jsonrpc === '2.0' && catalog.id === 2 && catalog.result?.tools;
+      const choices = Array.isArray(tools) && tools.find(t => t?.name === cmd.name)?.inputSchema?.properties?.mode?.enum;
+      if (!config.desktopToken || !Array.isArray(choices) || !choices.includes(cmd.parameters.mode)) {
+        throw new Error('The running Ally build does not support this explicit send mode. No message was sent.');
+      }
+    }
   }
   try {
     const response = await post(config, { jsonrpc: '2.0', id: 1, method: 'tools/call',
@@ -130,7 +141,8 @@ export async function run(argv, { stdin = process.stdin, env = process.env, time
       throw new Error('The local Ally bridge returned an invalid response.');
     }
     const output = response.result.content.filter(item => item?.type === 'text' && typeof item.text === 'string')
-      .map(item => item.text.replaceAll(config.token, '[redacted]')).join('\n');
+            .map(item => [config.token, config.desktopToken].filter(Boolean)
+        .reduce((text, secret) => text.replaceAll(secret, '[redacted]'), item.text)).join('\n');
     if (!output) throw new Error('The local Ally bridge returned no text.');
     return { output, exitCode: response.result.isError ? 1 : 0 };
   } catch (error) {

@@ -52,6 +52,17 @@ describe('protocol', () => {
 });
 
 describe('authorize', () => {
+  it('requires a separate desktop credential without overriding an inbound caller', () => {
+    const token = 'ab'.repeat(24), desktop = 'cd'.repeat(24), port = 18767;
+    const req = (suffix: string, credential?: string) => ({
+      url: `/mcp/${token}${suffix}`,
+      headers: { host: `127.0.0.1:${port}`, 'x-ally-desktop-token': credential },
+    });
+    expect(authorize(req('?client=dot'), token, port, desktop)).toEqual({ ok: false, status: 403 });
+    expect(authorize(req('?client=dot', token), token, port, desktop)).toEqual({ ok: false, status: 403 });
+    expect(authorize(req('?client=dot', desktop), token, port, desktop)).toEqual({ ok: true, external: true });
+    expect(authorize(req('?client=dot&caller=claude:origin', desktop), token, port, desktop)).toEqual({ ok: true, caller: 'claude:origin' });
+  });
   const token = 'ab'.repeat(24);
   const req = (url: string, headers: Record<string, string> = {}) => ({ method: 'POST', url, headers: { host: '127.0.0.1:18766', ...headers } });
   it('needs the token, a local Host and no browser Origin', () => {
