@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { chooseProvider } from './ally-dot-route.mjs';
+import { appendLocalFileManifest, inspectSelectedFiles, MAX_LOCAL_FILES } from './ally-dot-files.mjs';
 
 const HELP = `Usage: node tools/ally-dot.mjs [--config PATH] COMMAND
   list [claude|codex]       List recent chats
@@ -13,7 +14,7 @@ const HELP = `Usage: node tools/ally-dot.mjs [--config PATH] COMMAND
   usage                    Read provider allowances
   route [standard|intensive]  Recommend a provider, without sending
   route-send WORKLOAD CLAUDE_ID CODEX_ID --confirm-send
-  send PROVIDER CHAT_ID --confirm-send [--mode auto|queue|steer]
+  send PROVIDER CHAT_ID --confirm-send [--mode auto|queue|steer] [--file PATH]...
 Read tools never start a model turn. Send only on the user's explicit request.`;
 
 const requireText = (text, max, label) => {
@@ -27,6 +28,22 @@ function target(provider, id) {
   if (!['claude', 'codex'].includes(provider)) throw new Error('Choose claude or codex.');
   if (typeof id !== 'string' || !/^[\w.-]{1,200}$/.test(id)) throw new Error('An exact chat ID is required.');
   return { provider, chat_id: id };
+}
+
+function sendOptions(rest) {
+  if (rest[2] !== '--confirm-send') throw new Error('Sending requires --confirm-send and a message on stdin.');
+  const identity = target(rest[0], rest[1]);
+  const files = [];
+  let mode;
+  for (let i = 3; i < rest.length; i += 2) {
+    const [flag, value] = rest.slice(i, i + 2);
+    if (flag === '--mode' && !mode && ['auto', 'queue', 'steer'].includes(value)) mode = value;
+    else if (flag === '--file' && value) {
+      if (files.length === MAX_LOCAL_FILES) throw new Error(`Select at most ${MAX_LOCAL_FILES} files.`);
+      files.push(value);
+    } else throw new Error('Invalid send option. Use --help.');
+  }
+  return { identity, files, mode: mode ?? 'auto' };
 }
 
 export function parseCommand(argv) {
@@ -61,10 +78,11 @@ export function parseCommand(argv) {
     return { config, name: 'ally_send_to_chat', send: true, routeWorkload: rest[0], targets, parameters: {
       wait_for_reply: false, open_in_ally: false, mode: 'auto',
     } };
-  } else if (command === 'send' && rest[2] === '--confirm-send' &&
-    (rest.length === 3 || (rest.length === 5 && rest[3] === '--mode' && ['auto', 'queue', 'steer'].includes(rest[4])))) {
-    name = 'ally_send_to_chat';
-    parameters = { ...target(...rest), wait_for_reply: false, open_in_ally: false, mode: rest[4] ?? 'auto' };
+  } else if (command === 'send') {
+    const { identity, files, mode } = sendOptions(rest);
+    return { config, name: 'ally_send_to_chat', send: true, files, parameters: {
+      ...identity, wait_for_reply: false, open_in_ally: false, mode,
+    } };
   } else {
     throw new Error('Invalid command. Use --help. Sending requires --confirm-send and a message on stdin.');
   }
@@ -134,6 +152,9 @@ export async function run(argv, { stdin = process.stdin, env = process.env, time
       chunks.push(chunk);
     }
     const message = requireText(Buffer.concat(chunks).toString('utf8'), 10_000, 'Message');
+    if (/<\/?ally-local-file-references\b/i.test(message)) {
+      throw new Error('The file manifest marker is reserved. Select files with --file, not message text. No message was sent.');
+    }
     let routed;
     if (cmd.routeWorkload) {
       try {
@@ -149,15 +170,25 @@ export async function run(argv, { stdin = process.stdin, env = process.env, time
       Object.assign(cmd.parameters, cmd.targets[routed.recommended]);
     }
     cmd.parameters.message = message;
-    if (cmd.parameters.mode !== 'auto') {
+    const withFiles = Boolean(cmd.files?.length);
+    if (withFiles && !config.desktopToken) {
+      throw new Error('An upgraded Ally desktop bridge with local authentication is required for file references. No message was sent.');
+    }
+    if (cmd.parameters.mode !== 'auto' || withFiles) {
       // Older servers silently ignore unknown input fields. Never send an
       // explicit mode until the live runtime declares it supports that mode.
       const catalog = await post(config, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, timeoutMs);
       const tools = catalog?.jsonrpc === '2.0' && catalog.id === 2 && catalog.result?.tools;
       const choices = Array.isArray(tools) && tools.find(t => t?.name === cmd.name)?.inputSchema?.properties?.mode?.enum;
       if (!config.desktopToken || !Array.isArray(choices) || !choices.includes(cmd.parameters.mode)) {
-        throw new Error('The running Ally build does not support this explicit send mode. No message was sent.');
+        throw new Error(withFiles ? 'The running Ally build does not confirm upgraded local routing for file references. No message was sent.' :
+          'The running Ally build does not support this explicit send mode. No message was sent.');
       }
+    }
+    if (withFiles) {
+      const manifest = appendLocalFileManifest(message, await inspectSelectedFiles(cmd.files));
+      if (manifest.length > 10_000) throw new Error('Message and file references exceed 10,000 characters. No message was sent.');
+      cmd.parameters.message = manifest;
     }
   }
   try {
