@@ -3,12 +3,15 @@ import { request } from 'node:http';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { chooseProvider } from './ally-dot-route.mjs';
+
 const HELP = `Usage: node tools/ally-dot.mjs [--config PATH] COMMAND
   list [claude|codex]       List recent chats
   running                  List active chats
   search "keywords"        Search chats
   read PROVIDER CHAT_ID    Read recent messages from one exact chat
   usage                    Read provider allowances
+  route [standard|intensive]  Recommend a provider, without sending
   send PROVIDER CHAT_ID --confirm-send [--mode auto|queue|steer]
 Read tools never start a model turn. Send only on the user's explicit request.`;
 
@@ -48,6 +51,8 @@ export function parseCommand(argv) {
   } else if (command === 'read' && rest.length === 2) {
     name = 'ally_read_chat';
     parameters = target(...rest);
+  } else if (command === 'route' && rest.length <= 1 && (!rest.length || ['standard', 'intensive'].includes(rest[0]))) {
+    return { config, name: 'ally_usage', parameters, workload: rest[0] ?? 'standard' };
   } else if (command === 'usage' && !rest.length) {
     name = 'ally_usage';
   } else if (command === 'send' && rest[2] === '--confirm-send' &&
@@ -143,6 +148,7 @@ export async function run(argv, { stdin = process.stdin, env = process.env, time
     const output = response.result.content.filter(item => item?.type === 'text' && typeof item.text === 'string')
             .map(item => [config.token, config.desktopToken].filter(Boolean)
         .reduce((text, secret) => text.replaceAll(secret, '[redacted]'), item.text)).join('\n');
+    if (cmd.workload && !response.result.isError) return { output: JSON.stringify(chooseProvider(JSON.parse(output), cmd.workload)), exitCode: 0 };
     if (!output) throw new Error('The local Ally bridge returned no text.');
     return { output, exitCode: response.result.isError ? 1 : 0 };
   } catch (error) {

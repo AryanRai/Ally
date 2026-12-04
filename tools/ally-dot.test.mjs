@@ -100,3 +100,18 @@ test('explicit queue is transmitted unchanged once compatibility is verified', a
     { stdin: Readable.from(['run next']) })).exitCode, 0);
   assert.deepEqual(calls.map(call => [call.method, call.params?.arguments?.mode]), [['tools/list', undefined], ['tools/call', 'queue']]);
 });
+
+test('route reads allowance exactly once and never invokes a send tool', async t => {
+  const calls = [];
+  const { config } = await bridge(t, async (req, res) => {
+    calls.push(await requestData(req));
+    const checkedAt = new Date().toISOString();
+    const usage = { codex: { status: 'available', checkedAt, windows: [{ remainingPercent: 50 }] } };
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(usage) }] } }));
+  });
+  const result = await run(['--config', config, 'route', 'intensive']);
+  assert.equal(result.exitCode, 0);
+  assert.equal(JSON.parse(result.output).recommended, 'codex');
+  assert.equal(JSON.parse(result.output).sent, false);
+  assert.deepEqual(calls.map(x => x.params.name), ['ally_usage']);
+});
