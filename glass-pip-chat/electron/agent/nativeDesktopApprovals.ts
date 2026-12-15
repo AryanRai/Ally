@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { getWindow } from '../window.js';
 import { CodexDesktopClient, desktopTurns } from './codexDesktop.js';
 import { approvalRoutes } from './codexApprovalRoutes.js';
 import { desktopInteraction } from './desktopApprovals.js';
@@ -59,6 +60,8 @@ export function startNativeDesktopApprovals(enabled: () => boolean) {
   let stopped = false, client: CodexDesktopClient | undefined, timer: ReturnType<typeof setTimeout>;
   const tick = async () => {
     try {
+      const w = getWindow();
+      if (w && !w.isVisible()) return;
       if (!enabled()) { mirror.close(); client?.close(); client = undefined; return; }
       const running = await listRunningSessions();
       const selected = chatSelection.snapshot().selected;
@@ -88,7 +91,7 @@ export function startNativeDesktopApprovals(enabled: () => boolean) {
         finally { if (owner) try { current.follow(id, owner, false); } catch {} }
       }
     } catch { mirror.close(); client?.close(); client = undefined; }
-    finally { if (!stopped) timer = setTimeout(tick, 2000); }
+    finally { if (!stopped) timer = setTimeout(tick, 10_000); }
   };
   void tick();
   return () => { stopped = true; clearTimeout(timer); mirror.close(); client?.close(); };

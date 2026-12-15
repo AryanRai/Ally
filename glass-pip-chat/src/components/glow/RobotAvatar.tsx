@@ -43,7 +43,13 @@ export default function RobotAvatar({ size, status = 'idle', pulse, trackGlobalC
     const pip = window.pip;
     if (!pip || !robot.followCursor || !trackGlobalCursor) return;
     pip.watchCursor(true);
+    let last = 0;
     const unsubscribe = pip.onCursorMoved(({ x, y }) => {
+      // OS cursor events arrive far faster than the eyes can follow: replay at
+      // most every ~33ms, and only while this window is on screen.
+      const now = performance.now();
+      if (document.hidden || now - last < 33) return;
+      last = now;
       const el = ref.current;
       if (!el) return;
       const r = el.getBoundingClientRect();

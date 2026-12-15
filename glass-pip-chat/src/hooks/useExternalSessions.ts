@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentSessionSummary } from '@/types/agent';
+import { AGENT_LABEL, type AgentProvider, type AgentSessionSummary } from '@/types/agent';
 
 const REFRESH_MS = 15_000;
 
@@ -11,8 +11,8 @@ export function useExternalSessions() {
   const [sessions, setSessions] = useState<AgentSessionSummary[]>([]);
   const refreshing = useRef<Promise<void> | undefined>(undefined);
   const mounted = useRef(false);
-  const cursors = useRef<Record<'claude' | 'codex', string | null | undefined>>({ claude: undefined, codex: undefined });
-  const expanded = useRef({ claude: false, codex: false });
+  const cursors = useRef<Record<AgentProvider, string | null | undefined>>({ claude: undefined, codex: undefined, antigravity: undefined, grok: undefined });
+  const expanded = useRef<Record<AgentProvider, boolean>>({ claude: false, codex: false, antigravity: false, grok: false });
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -22,7 +22,7 @@ export function useExternalSessions() {
     const agent = window.pip?.agent;
     if (!agent || !mounted.current) return Promise.resolve();
     setLoading(true);
-    const providers = ['claude', 'codex'] as const;
+    const providers = ['claude', 'codex', 'antigravity', 'grok'] as const;
     const pending = Promise.allSettled(providers.map(async provider => {
       if (more && cursors.current[provider] === null) return undefined;
       if (agent.listSessionsPage) return agent.listSessionsPage(provider, more ? cursors.current[provider] ?? undefined : undefined);
@@ -45,7 +45,7 @@ export function useExternalSessions() {
           if (more) expanded.current[provider] = true;
         });
         setHasMore(providers.some(provider => cursors.current[provider] !== null));
-        setError(results.flatMap((result, i) => result.status === 'rejected' ? [`${providers[i] === 'codex' ? 'Codex' : 'Claude'} chats could not refresh. Retry loading chats.`] : []).join(' '));
+        setError(results.flatMap((result, i) => result.status === 'rejected' ? [`${AGENT_LABEL[providers[i]]} chats could not refresh. Retry loading chats.`] : []).join(' '));
       }).finally(() => { if (refreshing.current === pending) refreshing.current = undefined; if (mounted.current) setLoading(false); });
     refreshing.current = pending;
     return pending;

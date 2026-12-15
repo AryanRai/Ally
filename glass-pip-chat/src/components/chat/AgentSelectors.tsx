@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, FolderOpen, Home } from 'lucide-react';
+import { Check, ChevronDown, FolderOpen, Home, Laptop, Smartphone, Watch } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { AGENT_LABEL, AGENT_MODEL_PREFIX, type AgentModel, type AgentPermission, type AgentProvider } from '@/types/agent';
+import { EngineDot } from '@/components/EngineTag';
 
 export interface AgentSelection {
   provider: AgentProvider;
@@ -49,13 +50,13 @@ function Trigger({ children, title, disabled, danger, shrink }: { children: Reac
         type="button"
         title={title}
         className={cn(
-          'px-label inline-flex items-center gap-0.5 rounded px-1 py-0.5 transition-colors hover:bg-white/8 hover:text-foreground data-[state=open]:bg-white/10 data-[state=open]:text-foreground disabled:pointer-events-none',
+          'inline-flex h-7 items-center gap-1 rounded-full px-2 text-xs font-medium text-foreground/70 transition-colors hover:bg-white/8 hover:text-foreground data-[state=open]:bg-white/10 data-[state=open]:text-foreground disabled:pointer-events-none',
           shrink ? 'min-w-0' : 'shrink-0',
           danger && 'text-destructive/90'
         )}
       >
         <span className="truncate">{children}</span>
-        <ChevronDown className="size-2.5 shrink-0 opacity-50" />
+        <ChevronDown className="size-3 shrink-0 opacity-50" />
       </button>
     </DropdownMenuTrigger>
   );
@@ -79,11 +80,15 @@ export default function AgentSelectors({
   provider, model, folder, homeFolder, recentFolders, permission,
   onModel, onFolder, onPickFolder, onPermission, disabled, prefix, accountControls,
 }: AgentSelectorsProps) {
-  const [available, setAvailable] = useState<Record<AgentProvider, boolean>>({ claude: true, codex: true });
+  const [available, setAvailable] = useState<Partial<Record<AgentProvider, boolean>>>({ claude: true, codex: true, antigravity: false });
   const [models, setModels] = useState<AgentModel[]>([]);
 
   useEffect(() => {
-    window.pip?.agent?.status().then(s => setAvailable({ claude: s.claude.available, codex: s.codex.available })).catch(() => {});
+    window.pip?.agent?.status().then(s => setAvailable({
+      claude: s.claude?.available,
+      codex: s.codex?.available,
+      antigravity: s.antigravity?.available,
+    })).catch(() => {});
   }, []);
   useEffect(() => {
     let live = true;
@@ -91,27 +96,53 @@ export default function AgentSelectors({
     return () => { live = false; };
   }, [provider]);
 
+  const [devices, setDevices] = useState<{ kind: 'phone' | 'watch' }[]>([]);
+  const refreshDevices = (open: boolean) => { if (open) window.pip?.look?.devices?.().then(setDevices).catch(() => setDevices([])); };
+
   const isHome = !!homeFolder && norm(folder) === norm(homeFolder);
   const folders = [homeFolder, ...recentFolders].filter((f, i, all): f is string => !!f && all.findIndex(x => norm(x) === norm(f)) === i).slice(0, 7);
   const modelLabel = models.find(m => m.id === model)?.name ?? model;
 
   return (
-    <div className="flex min-w-0 items-center gap-0.5 text-foreground/55">
+    <div className="flex min-w-0 items-center gap-0.5">
       {prefix}
 
+      <DropdownMenu onOpenChange={refreshDevices}>
+        <Trigger title="Device" disabled={disabled}>This PC</Trigger>
+        <DropdownMenuContent align="start" className="min-w-56">
+          <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Runs on</DropdownMenuLabel>
+          <Row active hint={AGENT_LABEL[provider]} onSelect={() => {}}>
+            <span className="inline-flex items-center gap-1.5"><Laptop className="size-3" />This PC</span>
+          </Row>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Ally can reach</DropdownMenuLabel>
+          {devices.length === 0 && <p className="px-2 py-1.5 text-[11px] text-muted-foreground">No phone or watch connected</p>}
+          {devices.map((d, i) => (
+            <DropdownMenuItem key={i} disabled className="gap-2 text-xs opacity-100">
+              {d.kind === 'watch' ? <Watch className="size-3.5" /> : <Smartphone className="size-3.5" />}
+              <span className="flex-1">{d.kind === 'watch' ? 'Watch' : 'Phone'}</span>
+              <span className="text-[10px] text-emerald-400/80">Connected</span>
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <p className="max-w-72 px-2 py-1.5 text-[11px] leading-relaxed text-muted-foreground">
+            Chats here run on this PC and can use connected devices as tools. To run Codex on the phone itself, pick This phone in the phone app’s device menu.
+          </p>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
       <DropdownMenu>
-        <Trigger title="Engine" disabled={disabled}>{AGENT_LABEL[provider]}</Trigger>
+        <Trigger title="Engine" disabled={disabled}><span className="inline-flex items-center gap-1.5"><EngineDot provider={provider} />{AGENT_LABEL[provider]}</span></Trigger>
         <DropdownMenuContent align="start" className="min-w-44">
           <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Engine</DropdownMenuLabel>
-          {(['claude', 'codex'] as const).map(p => (
+          {(['claude', 'codex', 'antigravity'] as const).map(p => (
             <Row key={p} active={p === provider} hint={available[p] ? undefined : 'not found'} onSelect={() => onModel(`${AGENT_MODEL_PREFIX[p]}default`)}>
-              {AGENT_LABEL[p]}
+              <span className="inline-flex items-center gap-2"><EngineDot provider={p} />{AGENT_LABEL[p]}</span>
             </Row>
           ))}
           {accountControls && <><DropdownMenuSeparator />{accountControls}</>}
         </DropdownMenuContent>
       </DropdownMenu>
-      <span className="px-label opacity-50">·</span>
 
       <DropdownMenu>
         <Trigger title="Model" disabled={disabled} shrink>{modelLabel}</Trigger>
@@ -125,7 +156,6 @@ export default function AgentSelectors({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      <span className="px-label opacity-50">·</span>
 
       <DropdownMenu>
         <Trigger title={folder} disabled={disabled} shrink>{isHome ? 'Home' : folderName(folder)}</Trigger>
@@ -142,7 +172,6 @@ export default function AgentSelectors({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <span className="px-label opacity-50">·</span>
 
       <DropdownMenu>
         <Trigger title="Permissions" disabled={disabled} danger={permission === 'full'}>

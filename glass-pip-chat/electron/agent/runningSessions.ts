@@ -8,6 +8,8 @@ import { readCodexActivity } from './codexActivity.js';
 import { chatTitle } from './chatTitle.js';
 import { readDesktopActivity } from './codexDesktop.js';
 import { activityPreview } from './activityPreview.js';
+import { scanRunningAntigravitySessions } from './antigravitySessions.js';
+import { scanRunningGrokSessions } from './grokSessions.js';
 const publicPreviews = new Map<string, string>();
 export const sessionActivityText = (provider: AgentProvider, id: string) => publicPreviews.get(`${provider}:${id}`) || '';
 
@@ -107,6 +109,23 @@ export async function scanRunningSessions(home = os.homedir(), now = Date.now(),
   };
   await visit(path.join(home, '.claude', 'projects'), 'claude', 1);
   await visit(path.join(home, '.codex', 'sessions'), 'codex', 4);
+  for (const scan of [scanRunningAntigravitySessions, scanRunningGrokSessions]) {
+    try {
+      for (const row of await scan(home, now)) {
+        const key = `${row.summary.provider}:${row.summary.id}`;
+        if (row.preview) {
+          publicPreviews.set(key, row.preview);
+          if (publicPreviews.size > 256) publicPreviews.delete(publicPreviews.keys().next().value!);
+        }
+        if (row.status && row.status !== 'running' && (observed.get(key)?.updatedAt ?? 0) <= row.summary.updatedAt) {
+          observed.set(key, { ...row.summary, status: row.status });
+        }
+        if ((result.get(key)?.summary.updatedAt ?? 0) <= row.summary.updatedAt) {
+          result.set(key, { summary: row.summary, pending: row.running });
+        }
+      }
+    } catch { /* Read-only provider scan is best-effort. */ }
+  }
   observe?.([...observed.values()].filter(s => !result.get(`${s.provider}:${s.id}`)?.pending));
   return [...result.values()].filter(r => r.pending).map(r => r.summary).sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -126,7 +145,7 @@ async function nativeActivity(id: string) {
 let cached: { at: number; sessions: AgentSessionSummary[] } | undefined;
 let pending: Promise<AgentSessionSummary[]> | undefined;
 export async function listRunningSessions(): Promise<AgentSessionSummary[]> {
-  if (!cached || Date.now() - cached.at > 4000) {
+  if (!cached || Date.now() - cached.at > 30_000) {
     pending ??= scanRunningSessions(undefined, Date.now(), rows => {
       for (const row of rows) recentActivity.set(`${row.provider}:${row.id}`, row);
       for (const [key, row] of recentActivity) if (Date.now() - row.updatedAt > 30 * 60_000) recentActivity.delete(key);

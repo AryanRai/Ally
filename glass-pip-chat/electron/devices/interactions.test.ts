@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { InteractionBroker, originatingChat, type ChatInteraction } from './interactions';
+import { InteractionBroker, deviceOrigin, originatingChat, type ChatInteraction } from './interactions';
 import { DeviceHub } from './hub';
 import { UnreadStore } from '../agent/unread';
 import { WatchApprovals } from '../watch/approvals';
@@ -12,6 +12,19 @@ describe('real shared chat interactions', () => {
     expect(originatingChat({},chatId)).toBe(chatId);
     expect(() => originatingChat({chatId:'claude:other-1234'},chatId)).toThrow('does not match');
     expect(() => originatingChat({})).toThrow('originating chatId');
+  });
+  it('lets clients with no Ally chat use device confirmation, but never impersonate a chat', () => {
+    expect(deviceOrigin({})).toBeUndefined();
+    expect(deviceOrigin({},chatId)).toBe(chatId);
+    expect(deviceOrigin({chatId})).toBe(chatId);
+    expect(() => deviceOrigin({chatId:'duet-session'})).toThrow('originating chatId');
+    expect(() => deviceOrigin({chatId:'claude:other-1234'},chatId)).toThrow('does not match');
+  });
+  it('reports an approved device action that never ran differently from a missing approval', async () => {
+    vi.useFakeTimers(); const b=new InteractionBroker(vi.fn()); const hub=new DeviceHub(vi.fn(),Date.now,b); const phone=vi.fn(); hub.connect('phone-one','phone',phone);
+    const result=hub.command('phone','phone_open_url',{chatId,url:'https://example.com/'}); b.answer(b.list()[0].id,{action:'accept'},'phone');
+    await vi.advanceTimersByTimeAsync(0); expect(phone.mock.calls[0][0].type).toBe('authorized_command');
+    await vi.advanceTimersByTimeAsync(120001); expect(await result).toEqual({ok:false,message:expect.stringContaining('Approved on the device')}); hub.close();
   });
   it('requires a real decision, mirrors one answer, and rejects contradictory replay', async () => {
     const attention=vi.fn(); const b=new InteractionBroker(attention); const events=vi.fn(); b.subscribe(events);

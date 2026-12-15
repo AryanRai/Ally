@@ -34,5 +34,5 @@ export async function deliverForwardInput(input: ForwardInput): Promise<SendResu
   }
   if (intent === 'steer') return unsupported();
   const queued = queue();
-  return { status: 'queued', reply: '', receiptId, ...(queued?.mayNeedManualSend ? { queueMayNeedManualSend: true } : {}) };
+  return { status: 'queued', reply: '', receiptId, ...(queued && queued.mayNeedManualSend ? { queueMayNeedManualSend: true } : {}) };
 }

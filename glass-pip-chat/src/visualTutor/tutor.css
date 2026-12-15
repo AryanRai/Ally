@@ -3,7 +3,7 @@
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
 button { font: inherit; cursor: pointer; color: inherit; }
 button:disabled { opacity: .25; cursor: default; }
-button:focus-visible { outline: 2px solid #70f0c0; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid var(--tutor-accent, #70f0c0); outline-offset: 2px; }
 .tutor-overlay { position: fixed; inset: 0; pointer-events: none; }
 .tutor-frozen { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
 .tutor-drawings { position: absolute; inset: 0; filter: drop-shadow(0 1px 4px #0009); }
@@ -19,19 +19,19 @@ button:focus-visible { outline: 2px solid #70f0c0; outline-offset: 2px; }
 .tutor-panel .tutor-move-handle:hover { background: transparent; }
 .tutor-grip { flex-shrink: 0; color: #ffffff73; }
 .tutor-brand { display: flex; align-items: center; gap: 7px; font-weight: 550; }
-.tutor-brand > span:first-child { width: 6px; height: 6px; background: #f4f4f5; border-radius: 50%; }
+.tutor-brand > span:first-child { width: 6px; height: 6px; background: var(--tutor-accent, #f4f4f5); border-radius: 50%; box-shadow: 0 0 6px var(--tutor-accent, transparent); }
 .tutor-quiet, .tutor-time { color: #ffffff73; font-weight: 400; }
 .tutor-time { margin-left: auto; font-size: 10px; white-space: nowrap; }
 .tutor-panel button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; background: transparent; min-width: 28px; height: 28px; padding: 0 7px; color: #ffffff8c; transition: background-color .15s, color .15s; }
 .tutor-panel button:hover:not(:disabled), .tutor-panel button[aria-pressed=true] { background: #ffffff12; }
-.tutor-panel button[aria-pressed=true] { color: #70f0c0; }
+.tutor-panel button[aria-pressed=true] { color: var(--tutor-accent, #70f0c0); }
 .tutor-lesson h1 { font-size: 13px; font-weight: 400; line-height: 1.5; margin: 6px 2px; overflow-wrap: anywhere; }
 .tutor-lesson p { font-size: 12px; line-height: 1.6; color: #ffffffd9; white-space: pre-wrap; margin: 0 0 12px; max-height: 116px; overflow: auto; overscroll-behavior: contain; }
 .tutor-controls, .tutor-navigation, .tutor-tools { display: flex; align-items: center; gap: 3px; }
 .tutor-controls { justify-content: space-between; border-top: 1px solid #ffffff12; padding-top: 7px; }
 .tutor-navigation > span { min-width: 48px; text-align: center; font-size: 11px; color: #ffffffa6; }
 .tutor-panel .tutor-chat { font-size: 11px; padding: 0 9px; background: #ffffff0d; margin-left: 5px; }
-.tutor-follow { font-size: 10px; color: #70f0c0; }
+.tutor-follow { font-size: 10px; color: var(--tutor-accent, #70f0c0); }
 .tutor-hint { color: #ffffff73; font-size: 10px; line-height: 1.5; margin: 6px 0 0; }
 .tutor-error { color: #ffd378; font-size: 11px; }
 .tutor-error button { text-decoration: underline; margin-left: 6px; }
@@ -49,7 +49,7 @@ button:focus-visible { outline: 2px solid #70f0c0; outline-offset: 2px; }
 .tutor-diagram-fill > button { flex-shrink: 0; align-self: flex-start; }
 .is-resizing iframe { pointer-events: none; }
 .tutor-panel .tutor-resize-handle { position: absolute; z-index: 5; min-width: 0; min-height: 0; padding: 0; border-radius: 0; touch-action: none; user-select: none; }
-.tutor-panel .tutor-resize-handle:hover { background: #70f0c030; }
+.tutor-panel .tutor-resize-handle:hover { background: color-mix(in srgb, var(--tutor-accent, #70f0c0) 19%, transparent); }
 .tutor-resize-n, .tutor-resize-s { left: 14px; right: 14px; height: 7px !important; cursor: ns-resize; }
 .tutor-resize-n { top: 0; } .tutor-resize-s { bottom: 0; }
 .tutor-resize-e, .tutor-resize-w { top: 14px; bottom: 14px; width: 7px; height: auto !important; cursor: ew-resize; }

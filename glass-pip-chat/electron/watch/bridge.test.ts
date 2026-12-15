@@ -10,7 +10,7 @@ import type { AgentEvent } from '../agent/types';
 const fake = vi.hoisted(() => ({ root: '', load: vi.fn(), start: vi.fn(), stop: vi.fn(), activity: vi.fn(), steer: vi.fn(), input: vi.fn(), access: vi.fn(), desktopAccess: vi.fn() }));
 vi.mock('electron', () => ({ app: { getPath: () => fake.root }, webContents:{getAllWebContents:()=>[]} }));
 vi.mock('../agent/runner.js', () => ({ startAgentRun: fake.start, stopAgentRun: fake.stop, steerAgentRun: fake.input, canStopAgentSession: () => false, stopAgentSession: () => false, changeAgentSessionAccess: fake.access }));
-vi.mock('../agent/sessions.js', () => ({ listAgentSessions: vi.fn(), loadAgentSession: fake.load }));
+vi.mock('../agent/sessions.js', () => ({ listAgentSessions: vi.fn(), loadAgentSession: fake.load, loadAgentSessionAsync: fake.load }));
 vi.mock('../agent/codexHistory.js', () => ({ listCodexChats: vi.fn(), loadCodexChat: fake.load, repairCodexDeviceTitle: vi.fn(async () => {}) }));
 vi.mock('../agent/codexDesktop.js', () => ({ readDesktopActivity: fake.activity, steerExternalDesktopChat: fake.steer, updateExternalDesktopAccess: fake.desktopAccess }));
 vi.mock('../agent/runningSessions.js', () => ({ listRunningSessions: vi.fn(async () => []), listSessionActivity: vi.fn(async () => []), sessionActivityText: vi.fn(() => "Public progress") }));

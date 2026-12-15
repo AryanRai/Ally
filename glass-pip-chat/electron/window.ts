@@ -197,9 +197,11 @@ export async function createWindow(): Promise<void> {
     } : {}),
     ...(process.platform === 'win32' ? {
       // Remove the maximize/snap affordance, retaining WS_THICKFRAME for manual
-      // edge resizing and native rounded corners.
+      // edge resizing and native rounded corners. Mica keeps the translucent
+      // look but costs far less to composite than acrylic, which DWM must
+      // re-blur behind the window on every frame.
       maximizable: false,
-      backgroundMaterial: 'acrylic' as const,
+      backgroundMaterial: 'mica' as const,
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: false
     } : {}),
@@ -225,21 +227,15 @@ export async function createWindow(): Promise<void> {
     w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   }
 
-  // Windows specific settings for acrylic effect
+  // Windows specific settings for the mica effect
   if (process.platform === 'win32') {
-    // Ensure acrylic is properly applied
+    // Ensure mica is properly applied
     w.once('ready-to-show', () => {
       try {
-        // Force refresh the acrylic effect
-        w.setBackgroundMaterial('acrylic');
+        // Force refresh the mica effect
+        w.setBackgroundMaterial('mica');
       } catch (error) {
-        console.warn('Failed to set acrylic background:', error);
-        // Fallback to mica if acrylic fails
-        try {
-          w.setBackgroundMaterial('mica');
-        } catch (micaError) {
-          console.warn('Failed to set mica background:', micaError);
-        }
+        console.warn('Failed to set mica background:', error);
       }
     });
   }
@@ -295,7 +291,8 @@ export async function createWindow(): Promise<void> {
   // Load the app
   if (process.env.VITE_DEV_SERVER_URL) {
     await w.loadURL(process.env.VITE_DEV_SERVER_URL);
-    w.webContents.openDevTools({ mode: 'detach' });
+    // DevTools add real startup and runtime cost; opt in with ALLY_DEVTOOLS=1
+    if (process.env.ALLY_DEVTOOLS === '1') w.webContents.openDevTools({ mode: 'detach' });
   } else {
     await w.loadFile(path.join(__dirname, '../renderer/index.html'));
   }

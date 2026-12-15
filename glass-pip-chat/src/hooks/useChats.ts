@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { ChatManager } from '../utils/chatManager';
+import type { AgentProvider } from '../types/agent';
 import type { Chat, Message } from '../types/chat';
 
 /**
@@ -41,7 +42,7 @@ export function useChats() {
     setAgent: (chatId: string, agent: Chat['agent']) => mutate(m => m.setChatAgent(chatId, agent)),
     openAgentSession: (agent: NonNullable<Chat['agent']>, title: string, messages?: Message[], createdAt?: number) =>
       mutate(m => m.openAgentSession(agent, title, messages, createdAt)),
-    syncAgentSession: (chatId: string, provider: 'claude' | 'codex', sessionId: string, messages: Message[], cwd?: string) => {
+    syncAgentSession: (chatId: string, provider: AgentProvider, sessionId: string, messages: Message[], cwd?: string) => {
       if (manager.syncAgentSession(chatId, provider, sessionId, messages, cwd)) refresh();
     },
   };

@@ -54,6 +54,11 @@ describe('bounded ADB adapter', () => {
     const run = vi.fn(async () => Buffer.from('')); const adb = new AdbPhone(run);
     const view = (ui: string) => ({ ui, revision: 'r', width: 1080, height: 2400 });
     for (const label of ['Pay now', 'Place order', 'Authorize']) await expect(adb.perform('usb-1234', { type: 'tap', x: 5, y: 5 }, view(xml.replace('Notes', label)))).rejects.toThrow('Protected control');
+    // Getting to checkout is allowed; the paying step stays manual.
+    for (const label of ['BUY TICKETS', 'Checkout']) expect(() => assertOperationAllowed({ type: 'tap', x: 5, y: 5 }, view(xml.replace('Notes', label)))).not.toThrow();
+    for (const label of ['Pay with Google Pay', 'Complete purchase']) expect(() => assertOperationAllowed({ type: 'tap', x: 5, y: 5 }, view(xml.replace('Notes', label)))).toThrow('Protected control');
+    // A link or suggestion that only mentions buying is not a pay button.
+    expect(() => assertOperationAllowed({ type: 'tap', x: 5, y: 5 }, view(xml.replace('Notes', 'Buy Peter Cat Recording Co. - Tour of Oz tickets | Moshtix')))).not.toThrow();
     await expect(adb.perform('usb-1234', { type: 'tap', x: 1080, y: 5 }, view(xml.replace('Notes', 'Send')))).rejects.toThrow('outside');
     const otp = view('<hierarchy><node package="com.example.notes" focused="true" text="" hint="Verification code" bounds="[0,0][1080,200]" /></hierarchy>');
     await expect(adb.perform('usb-1234', { type: 'text', text: '123456' }, otp)).rejects.toThrow('Credential field');

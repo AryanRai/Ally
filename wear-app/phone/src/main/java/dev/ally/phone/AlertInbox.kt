@@ -37,7 +37,7 @@ internal fun AlertInbox(inbox: List<JSONObject>, chats: List<PhoneChat>, modifie
     LazyColumn(modifier.fillMaxWidth(),contentPadding=PaddingValues(24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
         item {
             MicroLabel("Your chats, in one place")
-            Text("Inbox",fontFamily=Geist,fontSize=29.sp,modifier=Modifier.padding(top=8.dp))
+            Text("Activity",fontFamily=Geist,fontSize=29.sp,modifier=Modifier.padding(top=8.dp))
             Text(if(pending.isEmpty()) "You're up to date. Replies and notes are below." else "${pending.size} ${if(pending.size==1) "chat needs" else "chats need"} your attention",color=Muted,fontSize=13.sp,modifier=Modifier.padding(top=8.dp))
         }
         if(ordered.isEmpty()) item { Text("Questions, approvals and finished replies will appear here.",color=Muted,fontSize=14.sp,modifier=Modifier.padding(vertical=40.dp)) }

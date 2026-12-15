@@ -5,6 +5,7 @@ import AgentPresence from '../glow/AgentPresence';
 import { AnimatedPanelGlowWeb } from '../glow/PanelGlow';
 import { LIVE_ORB_STYLES, PANEL_GLOW_STYLES } from '../glow/styles';
 import { LIVE_ORB_PALETTE_PRESETS, type LiveOrbPaletteColors } from '../glow/livePalette';
+import { GlassSwitch } from '@/components/liquid-glass/ally';
 
 export default function LookSettingsSection({ dark }: { dark: boolean }) {
   const { look, colors, update, reset } = useLook();
@@ -69,19 +70,30 @@ export default function LookSettingsSection({ dark }: { dark: boolean }) {
           {PANEL_GLOW_STYLES.map(style => <button key={style.id} type="button" aria-pressed={look.glowStyle === style.id} className={choice(look.glowStyle === style.id)} onClick={() => update({ glowStyle: style.id })}>{style.name}</button>)}
         </div>
         <label className="block text-xs">Glow intensity · {look.glowIntensity}%<input type="range" min={0} max={100} value={look.glowIntensity} onChange={e => update({ glowIntensity: Number(e.target.value) })} className="mt-2 w-full" /></label>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={look.responseGlow} onChange={e => update({ responseGlow: e.target.checked })} />While the agent works</label>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={look.inputGlow} onChange={e => update({ inputGlow: e.target.checked })} />While I type</label>
+        <LookToggle glass={look.liquidGlass} checked={look.responseGlow} onChange={v => update({ responseGlow: v })} label="While the agent works" />
+        <LookToggle glass={look.liquidGlass} checked={look.inputGlow} onChange={v => update({ inputGlow: v })} label="While I type" />
       </fieldset>
       <fieldset className="space-y-3">
         <legend className="mb-2 text-xs font-medium">Robot</legend>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={look.morphToRobot} onChange={e => update({ morphToRobot: e.target.checked })} />Morph when seeing or hearing</label>
+        <LookToggle glass={look.liquidGlass} checked={look.morphToRobot} onChange={v => update({ morphToRobot: v })} label="Morph when seeing or hearing" />
         <label className="flex items-center justify-between text-xs">Body colour<input type="color" value={look.robot.color} onChange={e => update({ robot: { color: e.target.value } })} className="h-8 w-12 cursor-pointer rounded border border-current/20 bg-transparent" /></label>
         <label className="block text-xs">Head roundness · {look.robot.headRoundness}%<input type="range" min={0} max={100} value={look.robot.headRoundness} onChange={e => update({ robot: { headRoundness: Number(e.target.value) } })} className="mt-2 w-full" /></label>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={look.robot.antennaFlash} onChange={e => update({ robot: { antennaFlash: e.target.checked } })} />Antenna flash</label>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={look.robot.followCursor} onChange={e => update({ robot: { followCursor: e.target.checked } })} />Eyes follow cursor</label>
+        <LookToggle glass={look.liquidGlass} checked={look.robot.antennaFlash} onChange={v => update({ robot: { antennaFlash: v } })} label="Antenna flash" />
+        <LookToggle glass={look.liquidGlass} checked={look.robot.followCursor} onChange={v => update({ robot: { followCursor: v } })} label="Eyes follow cursor" />
         <label className="block space-y-1 text-xs"><span>Sleep after · {look.robot.autoSleepMinutes === 0 ? 'Never' : `${look.robot.autoSleepMinutes} minutes`}</span><input aria-label="Sleep after (minutes, 0 for never)" type="range" min={0} max={30} step={1} value={look.robot.autoSleepMinutes} onChange={e => update({ robot: { autoSleepMinutes: Number(e.target.value) } })} className="w-full" /></label>
         <label className="block space-y-1 text-xs"><span>Robot motion</span><select value={look.robot.motion} onChange={e => update({ robot: { motion: e.target.value as typeof look.robot.motion } })} className={field}><option value="auto">Follow system preference</option><option value="reduce">Reduced</option><option value="full">Full</option></select></label>
       </fieldset>
+      <fieldset className="space-y-2">
+        <legend className="mb-2 text-xs font-medium">Theme</legend>
+        <LookToggle glass={look.liquidGlass} checked={look.liquidGlass} onChange={v => update({ liquidGlass: v })} label="Liquid Glass" />
+        <p className="text-xs opacity-50">See-through window (Windows Acrylic) with glass buttons, switches, tabs, menus and message bar. Matches the phone. Uses more GPU; off keeps the dark look.</p>
+      </fieldset>
     </section>
   );
+}
+
+/** A settings switch: glass while Liquid glass is on, a plain checkbox otherwise. */
+function LookToggle({ glass, checked, onChange, label }: { glass: boolean; checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  if (glass) return <label className="flex items-center justify-between gap-3 text-xs"><span>{label}</span><GlassSwitch checked={checked} onCheckedChange={onChange} label={label} /></label>;
+  return <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={checked} onChange={e => onChange(e.target.checked)} />{label}</label>;
 }

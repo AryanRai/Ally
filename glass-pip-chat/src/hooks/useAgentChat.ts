@@ -81,6 +81,29 @@ export function useAgentChat() {
     // Snapshot so React sees a new array and the persisted copy can't be mutated later
     const emitSegments = () => cb.onSegments(segments.map(s => ({ ...s, toolExecution: s.toolExecution && { ...s.toolExecution } })));
 
+    // Streamed chunks arrive in bursts; driving React once per chunk makes long
+    // replies O(n^2) in render work. Batch live text/thinking/segment updates
+    // to at most one per STREAM_EMIT_MS, with a trailing flush when the turn
+    // settles. Tool events stay immediate (they are rare and user-visible).
+    const STREAM_EMIT_MS = 120;
+    let settled = false;
+    let lastStreamEmit = 0;
+    let streamTimer: ReturnType<typeof setTimeout> | undefined;
+    const flushStream = (final = false) => {
+      if (streamTimer) { clearTimeout(streamTimer); streamTimer = undefined; }
+      lastStreamEmit = Date.now();
+      if (settled && !final) return;
+      cb.onText(text);
+      cb.onThinking(thinking);
+      emitSegments();
+    };
+    const emitStream = () => {
+      if (streamTimer) return;
+      const wait = STREAM_EMIT_MS - (Date.now() - lastStreamEmit);
+      if (wait <= 0) flushStream();
+      else streamTimer = setTimeout(() => { streamTimer = undefined; flushStream(); }, wait);
+    };
+
     const appendText = (chunk: string, metadata: Pick<Segment, 'itemId' | 'phase'> = {}) => {
       text += chunk;
       const last = segments[segments.length - 1];
@@ -88,13 +111,11 @@ export function useAgentChat() {
         last.content = (last.content ?? '') + chunk;
         if (metadata.phase) last.phase = metadata.phase;
       } else segments.push({ type: 'text', content: chunk.replace(/^\s+/, ''), ...metadata });
-      cb.onText(text);
-      emitSegments();
+      emitStream();
     };
 
     return new Promise<AgentTurnResult>((resolve, reject) => {
       let runId: string | null = null;
-      let settled = false;
       let cancelRequested = false;
       const pending: Array<{ runId: string; event: AgentEvent }> = [];
 
@@ -107,6 +128,7 @@ export function useAgentChat() {
         for (const t of tools.values()) {
           if (t.status === 'executing') { t.status = 'error'; t.error = 'Interrupted'; t.endTime = Date.now(); }
         }
+        flushStream(true);
         resolve({ text: text.trim(), thinking, segments: segments.map(s => ({ ...s })), sessionId, ...result });
       };
 
@@ -134,8 +156,7 @@ export function useAgentChat() {
             const last = segments[segments.length - 1];
             if (last?.type === 'thinking') last.content = (last.content ?? '') + ev.text;
             else segments.push({ type: 'thinking', content: ev.text.replace(/^\s+/, '') });
-            cb.onThinking(thinking);
-            emitSegments();
+            emitStream();
             break;
           }
           case 'tool_update': {

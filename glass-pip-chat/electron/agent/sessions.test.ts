@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-vi.mock('./thumbs.js', () => ({ thumbnails: (images?: string[]) => images?.length ? images : undefined }));
+vi.mock('./thumbs.js', async () => { const { localImageDataUrl } = await vi.importActual<typeof import('./imageFile.js')>('./imageFile.js'); return { thumbnails: (images?: string[]) => images?.length ? images : undefined, localImageThumbnail: localImageDataUrl }; });
 import { rebuildClaudeHistory, rebuildCodexHistory } from './sessions';
 
 describe('imported agent history', () => {

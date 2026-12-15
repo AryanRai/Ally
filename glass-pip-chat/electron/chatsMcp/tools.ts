@@ -3,6 +3,7 @@
 // through `registerDeviceTool`.
 import type { FollowupIntent } from '../agent/followups.js';
 import type { AgentHistoryMessage, AgentProvider } from '../agent/types.js';
+import { AGENT_PROVIDERS, isAgentProvider } from '../agent/providers.js';
 import { fail, text, type CallContext, type ToolDef } from './protocol.js';
 import { chatText, type ChatIndex, type IndexedChat } from './search.js';
 
@@ -33,8 +34,8 @@ export interface ToolDeps {
   running?(): Promise<{ provider: AgentProvider; id: string; title: string; cwd?: string; updatedAt: number }[]>;
 }
 
-const PROVIDERS = ['claude', 'codex'] as const;
-const providerProp = { type: 'string', enum: PROVIDERS, description: '"claude" (Claude Code) or "codex"' };
+const PROVIDERS = AGENT_PROVIDERS;
+const providerProp = { type: 'string', enum: PROVIDERS, description: '"claude" (Claude Code), "codex", "antigravity", or "grok" (Grok Build)' };
 
 const ago = (ms: number) => {
   const m = Math.max(0, Math.round((Date.now() - ms) / 60_000));
@@ -45,8 +46,8 @@ const line = (c: { provider: string; id: string; title: string; cwd?: string; fo
   `- [${c.provider}] "${c.title || 'Untitled'}" · ${folderName(c.cwd ?? c.folder) || 'no folder'} · ${running ? 'RUNNING now' : ago(c.updatedAt)} · id ${c.id}`;
 
 const asProvider = (v: unknown): AgentProvider => {
-  if (v === 'claude' || v === 'codex') return v;
-  throw new Error('provider must be "claude" or "codex"');
+  if (isAgentProvider(v)) return v;
+  throw new Error('provider must be "claude", "codex", "antigravity", or "grok"');
 };
 const asString = (v: unknown, name: string, max = 20_000): string => {
   if (typeof v !== 'string' || !v.trim()) throw new Error(`${name} is required`);
@@ -75,7 +76,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
   return [
     {
       name: 'ally_list_chats',
-      description: 'List the user\'s recent Claude Code and Codex chats (newest first), across both apps. Chats replying right now are marked RUNNING; use running: true to list only those. Use to find "the latest X chat" or browse by folder.',
+      description: 'List the user\'s recent Claude Code, Codex, Antigravity and Grok chats (newest first), across apps. Chats replying right now are marked RUNNING; use running: true to list only those. Use to find "the latest X chat" or browse by folder.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -105,7 +106,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
     },
     {
       name: 'ally_search_chats',
-      description: 'Search the user\'s Claude Code and Codex chats by topic (titles and transcript text). Returns the best matches with a snippet, ranked by relevance and recency. Use before reading or forwarding to a chat.',
+      description: 'Search the user\'s Claude Code, Codex, Antigravity and Grok chats by topic (titles and transcript text). Returns the best matches with a snippet, ranked by relevance and recency. Use before reading or forwarding to a chat.',
       inputSchema: {
         type: 'object',
         required: ['query'],
@@ -127,7 +128,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
     },
     {
       name: 'ally_read_chat',
-      description: 'Read the latest messages of one Claude Code or Codex chat (read-only; never resumes or changes it).',
+      description: 'Read the latest messages of one Claude Code, Codex, Antigravity or Grok chat (read-only; never resumes or changes it).',
       inputSchema: {
         type: 'object',
         required: ['provider', 'chat_id'],
@@ -155,7 +156,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
     {
       name: 'ally_send_to_chat',
       description: [
-        'Forward a message to another Claude Code or Codex chat, as the user, and (by default) wait for that chat\'s reply so you can relay it, including any questions it asks the user.',
+        'Forward a message to another Claude Code, Codex, Antigravity or Grok chat, as the user, and (by default) wait for that chat\'s reply so you can relay it, including any questions it asks the user.',
         'Only use when the user asked to forward/route something there. Write the message as the user would, keeping their intent and details.',
         'The target chat runs with its normal permissions in its own folder. Set open_in_ally to make it the active chat in Ally.',
       ].join(' '),
@@ -197,7 +198,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
     },
     {
       name: 'ally_open_chat',
-      description: 'Make a Claude Code or Codex chat the active chat in Ally (desktop; the watch follows when supported), so the user continues there directly.',
+      description: 'Make a Claude Code, Codex, Antigravity or Grok chat the active chat in Ally (desktop; the watch follows when supported), so the user continues there directly.',
       inputSchema: {
         type: 'object',
         required: ['provider', 'chat_id'],
@@ -218,7 +219,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
 /** Guidance sent at initialize so agents use the tools well. */
 export const SERVER_INSTRUCTIONS = [
   'Use ally_usage to check account-wide Codex/Claude plan allowances when deciding where to route authorized work. Unknown/stale is not exhausted or available. Do not infer balance from token costs, switch providers, or resend an uncertain message automatically.',
-  'Ally connects the user\'s Claude Code and Codex chats.',
+  'Ally connects the user\'s Claude Code, Codex, Antigravity and Grok chats.',
   'Drawing and visual tutoring are native tools in every chat surface, including phone/watch, pill, full chat and notch. When asked to draw on the PC, call study_open then visual_tutor_draw or study_diagram (or study_manim for animated lessons); do not substitute a fenced program or formatted text for an actual displayed diagram. No shortcut or Circle to Ask required. Default blank board; capture:true only when the user asks to use the current desktop screen, one snapshot only. study_diagram supports runtime three (THREE plus OrbitControls globals) and mermaid (pre.mermaid automatically rendered), bundled offline inside an isolated frame. Check tool results before claiming display. Native shortcut Study step()/say() continues to work.',
   'To find a chat: ally_search_chats (by topic) or ally_list_chats (newest first, optional folder filter). Prefer the most recent strong match; if several fit equally, ask the user which.',
   'To use another chat\'s knowledge: ally_read_chat. To route the user\'s message: ally_send_to_chat, which by default returns that chat\'s reply so you can relay it (including questions). To hand the user over: ally_open_chat.',

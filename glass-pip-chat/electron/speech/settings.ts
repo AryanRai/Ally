@@ -2,7 +2,7 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export interface SpeechSettings { cloud: boolean; project: string; voice: string; notifications: boolean; diarization?: boolean;
+export interface SpeechSettings { liveProvider?: 'vertex' | 'studio'; cloud: boolean; project: string; voice: string; notifications: boolean; diarization?: boolean;
   cloudProvider?: 'google' | 'gemini'; geminiVoice?: string; geminiStyle?: string; geminiMode?: 'VERBATIM' | 'SMART'; geminiLocation?: 'global' | 'us' | 'eu'; geminiTtsModel?: 'gemini-2.5-flash-tts' | 'gemini-3.1-flash-tts-preview'; transcriptionProvider?: 'google' | 'gemini' }
 export const GEMINI_VOICES = ['Kore', 'Aoede', 'Puck', 'Charon', 'Fenrir', 'Leda', 'Orus', 'Zephyr'] as const;
 export function speechSettings(): SpeechSettings {

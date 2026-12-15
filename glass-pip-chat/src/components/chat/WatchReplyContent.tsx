@@ -38,7 +38,7 @@ function WatchReplyContent({ content, streaming = false, compact = false }: { co
   }
   return <div className="min-w-0 space-y-2">
     {study && !visible && <p className="text-xs text-foreground/50">{streaming ? 'Receiving Study explanation…' : 'Study drawing'}</p>}
-    {compact ? <CompactMarkdown>{visible}</CompactMarkdown> : <MessageResponse isAnimating={streaming} className="text-[13px] font-light leading-[1.75] text-foreground/85">
+    {compact ? <CompactMarkdown>{visible}</CompactMarkdown> : <MessageResponse isAnimating={streaming} className="">
       {visible}
     </MessageResponse>}
     {study && <OriginalMessage text={study.details.join('\n\n')} label="Drawing details" />}

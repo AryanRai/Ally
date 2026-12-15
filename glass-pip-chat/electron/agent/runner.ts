@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { assertAllowedProvider, isCodexApiChat } from './codexApi.js';
 import { interruptedSessions, RESUME_PROMPT } from './interrupted.js';
 import { recordProviderUsage, observeClaudeAllowance } from './providerUsage.js';
 import { completeUnread } from './unread.js';
@@ -9,20 +11,27 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { childEnv, isWin, launcherFor, resolveAgentBinary } from './binaries.js';
 import { claudeAcpLaunch, runClaudeAcpTurn } from './claudeAcpRun.js';
-import { ClaudeStreamParser, StreamParser } from './parsers.js';
+import { ClaudeStreamParser, ExternalCliStreamParser, StreamParser } from './parsers.js';
 import { codexAccounts } from './codexAccounts.js';
 import { runCodexTurnCycling } from './codexCycle.js';
 import { markAllyCodexTurn } from './codexAppLimits.js';
 import { runCodexTurn } from './codexRun.js';
 import { runCodexDesktopTurn } from './codexDesktopRun.js';
+import { detectAntigravityHub } from './antigravityLs.js';
+import { antigravitySessionSource } from './antigravitySessions.js';
+import { runAntigravityLsTurn } from './antigravityRun.js';
 import { recoverExactCodexOwner } from './codexOwnerRecovery.js';
 import { trackRunningSession, finishRunningSession } from './runningSessions.js';
 import { FollowupReceipts, type FollowupIntent, type FollowupMode } from './followups.js';
 import { messageQueue, queuedPrompt, queueUnavailable } from './messageQueue.js';
 import { thumbnails } from './thumbs.js';
 import { claudeResumeLaunch } from './claudeResume.js';
+import { runClaudeTurnCycling } from './claudeCycle.js';
+import { claudeAccounts, claudeProfileEnvironment, claudeRateLimitRejection, CLAUDE_LIMIT_TEXT } from './claudeAccounts.js';
+import { ClaudeLiveControl, claudePermissionMode, claudeUserMessage } from './claudeLive.js';
 import { allyChatsMcpServers } from '../chatsMcp/registry.js';
 import type { AgentEvent, AgentRobotContext, AgentRunOptions, AgentInteractionHandler } from './types.js';
+import { AGENT_DISPLAY_NAME } from './providers.js';
 import { validateAccess, type AccessControl, type AccessScope } from './access.js';
 import type { AgentPermission } from './types.js';
 
@@ -34,7 +43,9 @@ interface ActiveRun {
 }
 
 const runs = new Map<string, ActiveRun>();
-const nativeRuns = new Map<string, { stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl>();
+/** Runs that accept input mid-turn: Codex app-server turns and live Claude stream-json turns. */
+const liveRuns = new Map<string, { stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl>();
+const antigravityRuns = new Map<string, { sessionId?: string; stop: () => void }>();
 const managedRuns = new Map<string, { key: () => string; stop: () => void; setPermission: (permission: AgentPermission) => Promise<AccessScope>; steer: (text: string, requestId: string, intent?: FollowupIntent, images?: string[]) => Promise<FollowupMode> }>();
 let runCounter = 0;
 
@@ -72,13 +83,34 @@ function writeRobotFiles(runId: string, opts: AgentRunOptions, context?: string)
   return { files, promptFile, mcpFile };
 }
 
-export function claudeArgs(opts: AgentRunOptions, robot: { promptFile?: string; mcpFile?: string }): string[] {
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
+export function antigravityArgs(opts: AgentRunOptions): string[] {
+  const args = ['-p', opts.prompt, '--output-format', 'stream-json'];
+  if (opts.permission === 'full') args.push('--dangerously-skip-permissions');
+  else if (opts.permission === 'readonly') args.push('--mode', 'plan');
+  else args.push('--mode', 'accept-edits');
+  if (opts.sessionId) args.push('--conversation', opts.sessionId);
+  if (opts.model && opts.model !== 'default') args.push('--model', opts.model);
+  return args;
+}
+
+export function grokArgs(opts: AgentRunOptions): string[] {
+  const args = ['-p', opts.prompt, '--output-format', 'streaming-json', '--no-wait-for-background'];
+  if (opts.sessionId) args.push('-r', opts.sessionId);
+  if (opts.permission === 'full') args.push('--always-approve');
+  if (opts.model && opts.model !== 'default') args.push('--model', opts.model);
+  return args;
+}
+
+export function claudeArgs(opts: AgentRunOptions, robot: { promptFile?: string; mcpFile?: string }, interactive = false): string[] {
+  // Input stays open as stream-json so the turn can be steered, stopped gracefully and re-permissioned.
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages'];
   if (opts.ephemeral) args.push('--no-session-persistence', '--tools', '');
-  const mode = opts.permission === 'full' ? 'bypassPermissions' : opts.permission === 'readonly' ? 'plan' : 'acceptEdits';
-  args.push('--permission-mode', mode);
+  args.push('--permission-mode', claudePermissionMode(opts.permission));
+  // Real permission prompts reach the user's devices instead of being silently denied.
+  if (interactive && opts.permission !== 'full' && !opts.ephemeral) args.push('--permission-prompt-tool', 'stdio');
   if (opts.model && opts.model !== 'default') args.push('--model', opts.model);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
+  else if (opts.newSessionId && !opts.ephemeral) args.push('--session-id', opts.newSessionId);
   if (robot.promptFile) args.push('--append-system-prompt-file', robot.promptFile);
   if (robot.mcpFile) args.push('--mcp-config', robot.mcpFile);
   // Non-interactive runs can't answer permission prompts: pre-allow Ally's own chat tools (read-only ones for read-only runs)
@@ -87,24 +119,13 @@ export function claudeArgs(opts: AgentRunOptions, robot: { promptFile?: string; 
       ? ['ally_list_chats', 'ally_search_chats', 'ally_read_chat', 'study_open', 'visual_tutor_read', 'visual_tutor_draw', 'study_diagram', 'native_study_reference', 'chat_request_access'].map(t => `mcp__ally_chats__${t}`).join(',')
       : 'mcp__ally_chats');
   }
-  // Images can't ride on a plain-text prompt; send the turn as a stream-json user message
-  if (opts.images?.length) args.push('--input-format', 'stream-json');
   return args;
 }
 
-/** stdin payload: plain prompt, or a stream-json user message carrying images (Claude). */
+/** stdin payload: Claude always takes a stream-json user message (images ride as base64 blocks). */
 export function stdinPayload(opts: AgentRunOptions): string {
-  if (opts.provider !== 'claude' || !opts.images?.length) return opts.prompt;
-  const images = opts.images.map(file => ({
-    type: 'image',
-    source: {
-      type: 'base64',
-      media_type: /\.jpe?g$/i.test(file) ? 'image/jpeg' : /\.gif$/i.test(file) ? 'image/gif' : /\.webp$/i.test(file) ? 'image/webp' : 'image/png',
-      data: fs.readFileSync(file).toString('base64'),
-    },
-  }));
-  const message = { type: 'user', message: { role: 'user', content: [...images, { type: 'text', text: opts.prompt }] } };
-  return JSON.stringify(message) + '\n';
+  if (opts.provider !== 'claude') return opts.prompt;
+  return JSON.stringify(claudeUserMessage(opts.prompt, opts.images)) + '\n';
 }
 
 // Only reached for .cmd shims we couldn't unwrap: flags, model names, UUIDs, temp paths
@@ -121,8 +142,13 @@ export async function startAgentRun(
   interact?: AgentInteractionHandler,
   interactionSurface: 'watch' | 'desktop' = 'watch',
 ): Promise<string> {
+  if (opts.provider === 'codex' && !opts.ephemeral) {
+    assertAllowedProvider(opts.sessionId);
+    // API chats stay on Vercel through the default home; account routing and switching never apply.
+    if (isCodexApiChat(opts.sessionId)) opts = { ...opts, codexAccountId: 'default', codexApi: true };
+  }
   if (opts.provider === 'codex') {
-    const codexAccountId = codexAccounts.route(opts.sessionId, opts.codexAccountId);
+    const codexAccountId = opts.codexApi ? 'default' : codexAccounts.route(opts.sessionId, opts.codexAccountId);
     if (opts.sessionId && !opts.ephemeral) codexAccounts.bind(opts.sessionId, codexAccountId);
     opts = { ...opts, codexAccountId, codexDesktop: codexAccountId === 'default' && opts.codexDesktop };
   }
@@ -130,6 +156,8 @@ export async function startAgentRun(
     if (!opts.sessionId || opts.ephemeral) throw Error('Resume needs the original saved chat.');
     opts = { ...opts, prompt: RESUME_PROMPT, images: undefined };
   }
+  // A new Claude chat gets its id up front, so its ally_chats tools know the calling chat from the first turn.
+  if (opts.provider === 'claude' && !opts.sessionId && !opts.ephemeral && !opts.newSessionId) opts = { ...opts, newSessionId: randomUUID() };
   const publicId = `conversation-${Date.now()}-${++runCounter}`;
   let sessionId = opts.sessionId, currentId: string | undefined;
   // Ownership lasts only across this managed run's FIFO, after a clean adapter
@@ -138,7 +166,7 @@ export async function startAgentRun(
   let stopped = false, finished = false, ending = false;
   let queueKey = opts.ephemeral ? publicId : opts.queueKey || (sessionId ? `${opts.provider}:${sessionId}` : publicId);
   const sendQueuedNow = async (item: import('./messageQueue.js').QueuedMessage) => {
-    const live = currentId ? nativeRuns.get(currentId) : undefined;
+    const live = currentId ? liveRuns.get(currentId) : undefined;
     if (finished || stopped || ending || !live?.steer) throw queueUnavailable('Send now is unavailable here. This message stays in the queue; it can run after the response.');
     if (!await live.steer(queuedPrompt(item), item.images)) throw queueUnavailable('Send now is unavailable here. This message stays in the queue.');
     emit(publicId, { kind: 'input', text: item.text, mode: 'steered', queuedId: item.id });
@@ -225,7 +253,7 @@ export async function startAgentRun(
       if (finished || stopped || ending) throw Error('The reply is finishing. Try changing access again.');
       if (opts.provider === 'codex' && !currentId) throw Error('Still connecting. Try changing access once the reply starts.');
       const operation = (async () => {
-        const live = currentId ? nativeRuns.get(currentId) : undefined;
+        const live = currentId ? liveRuns.get(currentId) : undefined;
         const scope = live?.setPermission ? await live.setPermission(permission) : 'next_message';
         // Queued follow-ups inherit the explicitly selected access, without replaying input.
         opts = { ...opts, permission };
@@ -237,7 +265,7 @@ export async function startAgentRun(
     steer: (text, requestId, intent = 'auto', images) => receipts.submit(requestId, text, async () => {
       if (finished || stopped || ending) throw new Error('This response has finished. Send your input as a new message.');
       const operation = (async (): Promise<FollowupMode> => {
-        const live = currentId ? nativeRuns.get(currentId) : undefined;
+        const live = currentId ? liveRuns.get(currentId) : undefined;
         if (intent !== 'queue' && live?.steer && await live.steer(text, images)) { emit(publicId, { kind: 'input', text, mode: 'steered' }); return 'steered'; }
         if (intent === 'steer') throw new SteerUnavailable('Steer now is unavailable on this connection. Your draft is kept; choose Queue to send after this response.');
         // Unsupported connections continue in the same session after this response.
@@ -292,21 +320,48 @@ async function startTrackedRun(
 ): Promise<string> {
   // One attempt on one account; codexCycle moves the same chat to the next account on a usage limit.
   const startCodex = (o: AgentRunOptions, e: (ev: AgentEvent) => void, bin?: string) => o.codexDesktop && o.sessionId && !o.ephemeral
-    ? runCodexDesktopTurn(o, e, interact, emitFallback => runCodexTurn(o, emitFallback, binOverride, interact, interactionSurface,
-      emitRecovered => runCodexDesktopTurn(o, emitRecovered, interact, undefined, cancelled => recoverExactCodexOwner(o.sessionId!, cancelled))))
+    ? runCodexDesktopTurn(o, e, interact, (emitFallback, desktopUnavailable) => runCodexTurn(o, emitFallback, binOverride, interact, interactionSurface,
+      emitRecovered => runCodexDesktopTurn(o, emitRecovered, interact, undefined, cancelled => recoverExactCodexOwner(o.sessionId!, cancelled)), desktopUnavailable))
     : runCodexTurn(o, e, bin ?? binOverride, interact, interactionSurface);
   if (opts.provider === 'codex' && opts.codexDesktop && opts.sessionId && !opts.ephemeral) {
     const runId = `run-${Date.now()}-${++runCounter}`;
     const run = runCodexTurnCycling(opts, ev => {
-      if (ev.kind === 'done') nativeRuns.delete(runId);
+      if (ev.kind === 'done') liveRuns.delete(runId);
       if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
       emit(runId, ev);
     }, (o, e) => startCodex(o, e));
-    nativeRuns.set(runId, run);
+    liveRuns.set(runId, run);
     return runId;
+  }
+  if (opts.provider === 'antigravity') {
+    const source = opts.sessionId ? antigravitySessionSource(opts.sessionId) : undefined;
+    if (source === 'antigravity-ide') throw new Error('Open this conversation in Antigravity IDE to reply.');
+    if (source !== 'antigravity-cli') {
+      const hub = await detectAntigravityHub();
+      if (!hub) throw new Error('Open the Antigravity desktop app to send a message to this chat.');
+      if (opts.sessionId && [...antigravityRuns.values()].some(run => run.sessionId === opts.sessionId)) {
+        throw new Error('Ally is already sending a message to this Antigravity chat.');
+      }
+      const runId = `run-${Date.now()}-${++runCounter}`;
+      const run = runAntigravityLsTurn(opts, ev => {
+        if (ev.kind === 'done') antigravityRuns.delete(runId);
+        if (ev.kind === 'session') {
+          const active = antigravityRuns.get(runId);
+          if (active) active.sessionId = ev.sessionId;
+        }
+        if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
+        emit(runId, ev);
+      }, hub);
+      antigravityRuns.set(runId, { ...run, sessionId: opts.sessionId });
+      return runId;
+    }
   }
   const bin = await resolveAgentBinary(opts.provider, binOverride);
   if (!bin) {
+    if (opts.provider === 'antigravity') throw new Error('Antigravity CLI (agy) was not found for this CLI chat.');
+    if (opts.provider === 'grok') {
+      throw new Error('Grok Build CLI (`grok`) not found. Install Grok Build or add `~/.grok/bin` to PATH.');
+    }
     throw new Error(opts.provider === 'claude'
       ? 'Claude Code CLI not found. Install it with `npm i -g @anthropic-ai/claude-code`, or set its path in Settings.'
       : 'Codex CLI not found. Install the Codex app or `npm i -g @openai/codex`, or set its path in Settings.');
@@ -318,30 +373,107 @@ async function startTrackedRun(
   const runId = `run-${Date.now()}-${++runCounter}`;
   if (opts.provider === 'codex') {
     const run = runCodexTurnCycling(opts, ev => {
-      if (ev.kind === 'done') nativeRuns.delete(runId);
+      if (ev.kind === 'done') liveRuns.delete(runId);
       if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
       emit(runId, ev);
     }, (o, e) => startCodex(o, e, bin));
-    nativeRuns.set(runId, run);
+    liveRuns.set(runId, run);
     return runId;
   }
   const acpLaunch = claudeAcpLaunch(opts, process.env, acpOwnedSession);
   if (acpLaunch) {
     const run = runClaudeAcpTurn(opts, acpLaunch, childEnv(), ev => {
       if (ev.kind === 'done') {
-        nativeRuns.delete(runId);
+        liveRuns.delete(runId);
         if (ev.sessionId && !ev.isError && !ev.stopped && ev.delivery === 'accepted') onAcpComplete?.(ev.sessionId);
       }
       emit(runId, ev);
     });
-    nativeRuns.set(runId, run);
+    liveRuns.set(runId, run);
     return runId;
   }
-  const launch = claudeResumeLaunch(opts.cwd, opts.sessionId);
-  const robot = writeRobotFiles(runId, opts, launch.context);
-  const cleanup = () => robot.files.forEach(f => fs.rmSync(f, { force: true }));
 
-  const args = claudeArgs(opts, robot);
+  if (opts.provider === 'antigravity' || opts.provider === 'grok') {
+    const args = opts.provider === 'antigravity' ? antigravityArgs(opts) : grokArgs(opts);
+    const launcher = launcherFor(bin);
+    const child = spawn(launcher.command, [...launcher.prefixArgs, ...args], {
+      cwd: opts.cwd,
+      env: childEnv(),
+      shell: launcher.shell,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const cleanup = () => {};
+    runs.set(runId, { child, cleanup });
+    const parser: StreamParser = new ExternalCliStreamParser(opts.sessionId);
+    let finished = false;
+    const startedAt = Date.now();
+    const send = (ev: AgentEvent) => {
+      if (ev.kind === 'done') {
+        if (finished) return;
+        finished = true;
+        ev = { ...ev, usage: { ...ev.usage, durationMs: ev.usage?.durationMs ?? Date.now() - startedAt } };
+      }
+      if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
+      emit(runId, ev);
+    };
+    const rl = readline.createInterface({ input: child.stdout! });
+    rl.on('line', line => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      if (trimmed.startsWith('{')) {
+        try {
+          const obj = JSON.parse(trimmed);
+          for (const ev of parser.handle(obj)) send(ev);
+          return;
+        } catch { /* fall through to plain text */ }
+      }
+      send({ kind: 'text', text: trimmed + '\n' });
+    });
+    let stderrTail = '';
+    child.stderr?.on('data', (buf: Buffer) => {
+      const text = buf.toString();
+      stderrTail = (stderrTail + text).slice(-2000);
+      send({ kind: 'stderr', text });
+    });
+    const finish = () => { runs.delete(runId); cleanup(); };
+    child.on('error', err => { finish(); send({ kind: 'done', isError: true, error: err.message }); });
+    child.on('close', code => {
+      finish();
+      rl.close();
+      if (code === 0 || code === null) {
+        send({ kind: 'done', sessionId: parser.sessionId ?? opts.sessionId });
+        return;
+      }
+      const notFound = opts.sessionId && /trajectory not found|session.*not found|not_found/i.test(stderrTail);
+      const error = notFound
+        ? `This chat belongs to the ${AGENT_DISPLAY_NAME[opts.provider]} desktop app (which has no external send API). Reply in ${AGENT_DISPLAY_NAME[opts.provider]} — Ally will stay live-synced.`
+        : stderrTail.trim().split(/\r?\n/).slice(-4).join('\n') || `${AGENT_DISPLAY_NAME[opts.provider]} exited with code ${code}`;
+      send({ kind: 'done', sessionId: parser.sessionId ?? opts.sessionId, isError: true, error });
+    });
+    return runId;
+  }
+  const account = claudeAccounts.route(opts.sessionId, opts.claudeAccountId);
+  const run = runClaudeTurnCycling({ ...opts, claudeAccountId: account }, ev => {
+    if (ev.kind === 'done') liveRuns.delete(runId);
+    emit(runId, ev);
+  }, (o, emitAttempt) => startClaudeAttempt(runId, o, bin, emitAttempt, interact));
+  liveRuns.set(runId, run);
+  return runId;
+}
+
+/** One Claude process on one account. The live control stays open for steering, access and approvals. */
+function startClaudeAttempt(runId: string, opts: AgentRunOptions, bin: string, emitAttempt: (ev: AgentEvent) => void, interact?: AgentInteractionHandler) {
+  const account = opts.claudeAccountId ?? 'default';
+  const release = claudeAccounts.use(account);
+  const emit = (_id: string, ev: AgentEvent) => emitAttempt(ev);
+  let launch: ReturnType<typeof claudeResumeLaunch>, env: NodeJS.ProcessEnv;
+  try { launch = claudeResumeLaunch(opts.cwd, opts.sessionId); env = claudeProfileEnvironment(childEnv(), claudeAccounts.home(account)); }
+  catch (error) { release(); throw error; }
+  const robot = writeRobotFiles(runId, opts, launch.context);
+  const cleanup = () => { release(); robot.files.forEach(f => fs.rmSync(f, { force: true })); };
+
+  const args = claudeArgs(opts, robot, !!interact);
   const launcher = launcherFor(bin);
   if (launcher.shell && !args.every(a => SHELL_SAFE_ARG.test(a))) {
     cleanup();
@@ -350,13 +482,26 @@ async function startTrackedRun(
 
   const child = spawn(launcher.command, [...launcher.prefixArgs, ...args], {
     cwd: launch.cwd,
-    env: childEnv(),
+    env,
     shell: launcher.shell,
     windowsHide: true,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   runs.set(runId, { child, cleanup });
-  child.stdin?.end(stdinPayload(opts));
+  const control = new ClaudeLiveControl(child.stdin!, { interact });
+  let killTimer: ReturnType<typeof setTimeout> | undefined;
+  const attemptRun = {
+    steer: (text: string, images?: string[]) => control.steer(text, images),
+    setPermission: (permission: AgentPermission) => control.setPermission(permission),
+    stop: () => {
+      // Graceful interrupt first (the CLI ends the tool and records the turn), then the process tree.
+      if (!control.interrupt()) { killTree(child); return; }
+      killTimer ??= setTimeout(() => killTree(child), 4000);
+    },
+  };
+  try { child.stdin?.write(stdinPayload(opts)); }
+  catch (error) { killTree(child); throw error; }
+  let rejected = false;
 
   const parser: StreamParser = new ClaudeStreamParser();
   let finished = false;
@@ -366,6 +511,8 @@ async function startTrackedRun(
       if (finished) return;
       finished = true;
       ev = { ...ev, usage: { ...ev.usage, durationMs: ev.usage?.durationMs ?? Date.now() - startedAt } };
+      // Structured rejection, or the CLI's limit wording on a failed turn: the cycle moves accounts.
+      if (ev.isError && (rejected || CLAUDE_LIMIT_TEXT.test(ev.error ?? ''))) ev = { ...ev, usageLimit: true };
     }
     if (ev.kind === 'tool_end' && ev.images) ev = { ...ev, images: thumbnails(ev.images) };
     emit(runId, ev);
@@ -377,7 +524,10 @@ async function startTrackedRun(
     if (!trimmed.startsWith('{')) return;
     let obj: unknown;
     try { obj = JSON.parse(trimmed); } catch { return; }
-    observeClaudeAllowance(obj);
+    if (account === 'default') observeClaudeAllowance(obj);
+    const rejection = claudeRateLimitRejection(obj);
+    if (rejection) { rejected = true; try { claudeAccounts.limited(account, rejection.resetsAt); } catch { /* observation only */ } }
+    if (control.handle(obj) === 'consumed') return;
     for (const ev of parser.handle(obj)) send(ev);
   });
 
@@ -389,7 +539,9 @@ async function startTrackedRun(
   });
 
   const finish = () => {
-    runs.delete(runId);
+    if (runs.get(runId)?.child === child) runs.delete(runId);
+    control.close();
+    if (killTimer) clearTimeout(killTimer);
     cleanup();
   };
 
@@ -411,7 +563,7 @@ async function startTrackedRun(
     send({ kind: 'done', sessionId: parser.sessionId, isError: true, error });
   });
 
-  return runId;
+  return attemptRun;
 }
 
 export function canStopAgentSession(key: string): boolean {
@@ -423,12 +575,20 @@ export function stopAgentSession(key: string): boolean {
   run.stop(); return true;
 }
 
+function killTree(child: ChildProcess) {
+  const pid = child.pid;
+  if (isWin && pid) spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+  else child.kill('SIGTERM');
+}
+
 export function stopAgentRun(runId: string): boolean {
   const managed = managedRuns.get(runId);
   if (managed) { managed.stop(); return true; }
   finishRunningSession(runId);
-  const codex = nativeRuns.get(runId);
+  const codex = liveRuns.get(runId);
   if (codex) { codex.stop(); return true; }
+  const ag = antigravityRuns.get(runId);
+  if (ag) { ag.stop(); antigravityRuns.delete(runId); return true; }
   const run = runs.get(runId);
   if (!run) return false;
   const pid = run.child.pid;
@@ -445,6 +605,8 @@ export function stopAgentRun(runId: string): boolean {
 
 export function stopAllAgentRuns(): void {
   for (const run of managedRuns.values()) run.stop();
-  for (const [id, run] of nativeRuns) { finishRunningSession(id); run.stop(); }
-  for (const id of [...runs.keys()]) stopAgentRun(id);
+  for (const [id, run] of liveRuns) { finishRunningSession(id); run.stop(); }
+  for (const [id, run] of antigravityRuns) { finishRunningSession(id); run.stop(); antigravityRuns.delete(id); }
+  // Quitting: no graceful window, end every process tree now.
+  for (const [id, run] of [...runs]) { killTree(run.child); runs.delete(id); run.cleanup(); }
 }

@@ -69,7 +69,15 @@ internal class WatchConversation(private val application: Application, initial: 
     }
     fun appearance(look: WatchLook) {
         look.save(prefs)
-        mutable.update { it.copy(look = look) }
+        mutable.update { it.copy(look = look.synced(dev.ally.device.SharedLook.active(prefs))) }
+    }
+    /** "Match PC": follow the desktop's orb, palette and glow; picking a style here turns it off. */
+    fun matchPc(on: Boolean) {
+        dev.ally.device.SharedLook.setMatching(getApplication(), on)
+        mutable.update { it.copy(look = it.look.synced(dev.ally.device.SharedLook.active(prefs))) }
+    }
+    private val lookSync = viewModelScope.launch {
+        dev.ally.device.SharedLook.state.collect { pc -> if (pc != null && dev.ally.device.SharedLook.matching(prefs)) mutable.update { it.copy(look = it.look.synced(pc)) } }
     }
     fun autoRead(enabled: Boolean) { prefs.edit().putBoolean("autoRead", enabled).apply(); mutable.update { it.copy(autoRead = enabled) }; if (!enabled) stopSpeaking() }
     fun replyAlerts(enabled: Boolean) { prefs.edit().putBoolean("replyAlerts", enabled).apply(); mutable.update { it.copy(replyAlerts = enabled) } }

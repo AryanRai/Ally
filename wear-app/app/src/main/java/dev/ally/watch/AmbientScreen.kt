@@ -107,7 +107,7 @@ private fun AmbientScreen(own: WatchState, tick: Long, burnIn: Boolean, lowBit: 
                 Spacer(Modifier.height(4.dp))
                 when(presence.mood) {
                     AmbientMood.WORKING -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        AmbientSpinner(tick, own.look.palette.colors[0].takeUnless { lowBit } ?: White)
+                        AmbientSpinner(tick, own.look.colors[0].takeUnless { lowBit } ?: White)
                         Spacer(Modifier.width(5.dp))
                         Text(AmbientPresenceModel.verb(tick), color = text, fontSize = 14.sp, maxLines = 1)
                     }
@@ -135,7 +135,7 @@ private fun AmbientHalo(mood: AmbientMood, look: WatchLook, tick: Long, lowBit: 
         val inset = 3.dp.toPx()
         val ring = Size(size.width - inset * 2, size.height - inset * 2)
         val tint = when(mood) {
-            AmbientMood.WORKING -> look.palette.colors[1]
+            AmbientMood.WORKING -> look.colors[1]
             AmbientMood.ATTENTION -> Amber
             AmbientMood.IDLE, AmbientMood.OFFLINE -> Muted
         }

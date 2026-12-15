@@ -1,10 +1,13 @@
 import { act, fireEvent, render, screen, cleanup } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import NotchHomePreview from './NotchHomePreview';
 import NotchHome from '../../../../ally-study/notch-ui/home';
 import CompactMarkdown from './CompactMarkdown';
 
 vi.mock('./CompactMarkdown', () => ({ default: vi.fn(({ children }: { children: React.ReactNode }) => <div>{children}</div>) }));
+// DeviceActivityReply reaches the lazily loaded markdown chunk; warm it so
+// tests don't spend their timeout budget waiting on its (heavy) first load.
+beforeAll(() => import('../ai-elements/streamdown-response'));
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks(); delete (window as unknown as {__allySurfaceVisible?: boolean}).__allySurfaceVisible; });
 
 describe('compact notch Home', () => {

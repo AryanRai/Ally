@@ -31,7 +31,7 @@ function mock(mode = 'plan', sessionId = 'the-session') {
 describe('opt-in Claude ACP runner', () => {
   it('retains CLI routing for unset configuration and non-preview sessions', () => {
     expect(claudeAcpLaunch(opts, {})).toBeUndefined();
-    for (const extra of [{ sessionId: 'existing' }, { robot: {} }, { ephemeral: true }, { permission: 'full' as const },
+    for (const extra of [{ sessionId: 'existing' }, { robot: { instructions: 'Test robot' } }, { ephemeral: true }, { permission: 'full' as const },
       { images: ['screen.png'] }, { model: 'custom' }]) {
       expect(claudeAcpLaunch({ ...opts, ...extra }, {
         ALLY_CLAUDE_ACP_NODE: process.execPath, ALLY_CLAUDE_ACP_ENTRY: process.execPath, ALLY_CLAUDE_ACP_CLAUDE: process.execPath,

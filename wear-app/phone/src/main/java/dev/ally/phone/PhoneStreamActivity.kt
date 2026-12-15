@@ -23,12 +23,14 @@ class PhoneStreamActivity:ComponentActivity(){
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   if(!PhoneStream.lease.valid()){Toast.makeText(this,"Request the local phone viewer from your PC chat first.",Toast.LENGTH_LONG).show();finish();return}
-  setContentView(LinearLayout(this).apply{
-   orientation=LinearLayout.VERTICAL;setPadding(32,64,32,32);setBackgroundColor(Color.rgb(12,18,20))
-   addView(TextView(this@PhoneStreamActivity).apply{text="Show phone in Ally\n\nRead-only local preview on your PC, up to 15 minutes. No audio, input, clipboard or recording. Frames are not sent to your agent. Android will ask which screen/app to share. Secure content may stay black. Stop from the phone notification, Android sharing indicator or PC viewer.";setTextColor(Color.WHITE);textSize=17f})
-   addView(Button(this@PhoneStreamActivity).apply{text="Review Android screen sharing";setOnClickListener{isEnabled=false;capture.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())}})
-   addView(Button(this@PhoneStreamActivity).apply{text="Decline";setOnClickListener{PhoneStream.stop(this@PhoneStreamActivity);finish()}})
-  })
+  val box=dev.ally.device.PageKit.page(this,"Phone viewer")
+  box.addView(dev.ally.device.PageKit.heading(this,"Show this phone on your PC?"))
+  box.addView(dev.ally.device.PageKit.body(this,"A read-only local preview for up to 15 minutes. No audio, input, clipboard or recording, and frames never reach your agent. Android asks which screen or app to share; secure content may stay black. Stop any time from the notification, Android's sharing indicator or the PC viewer."))
+  box.addView(dev.ally.device.PageKit.gap(this,12))
+  lateinit var review:Button
+  review=dev.ally.device.PageKit.button(this,"Review Android screen sharing",primary=true){review.isEnabled=false;capture.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())}
+  box.addView(review)
+  box.addView(dev.ally.device.PageKit.button(this,"Decline"){PhoneStream.stop(this);finish()})
  }
  override fun onDestroy(){if(isFinishing&&!approved)PhoneStream.stop(this);super.onDestroy()}
 }

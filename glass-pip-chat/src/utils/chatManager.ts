@@ -1,3 +1,4 @@
+import type { AgentProvider } from '../types/agent';
 import { Chat, Message, ChatState } from '../types/chat';
 
 const CHAT_STORAGE_KEY = 'glass_pip_chats';
@@ -43,6 +44,9 @@ export class ChatManager {
   private state: ChatState;
   private compactCache = localStorage.getItem('ally-compact-chat-cache') === 'true';
   private recoveringStorage = false;
+  /** Serialized JSON per chat object, so a save costs the changed chat
+   * instead of re-serializing every stored transcript. Invalidated on edit. */
+  private chatJson = new WeakMap<object, string>();
   selectionRestored = true;
 
   private constructor() {
@@ -139,6 +143,9 @@ export class ChatManager {
           localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(this.cachedState(true)));
           localStorage.setItem('ally-compact-chat-cache', 'true');
           this.compactCache = true;
+          // Cached per-chat JSON still contains the transcripts that must
+          // no longer persist; drop it so saves re-serialize in compact mode.
+          this.chatJson = new WeakMap();
           this.saveSelection();
         } catch (failure) { console.error('Chat cache recovery failed; full backup retained:', failure); }
         finally { this.recoveringStorage = false; }
@@ -185,11 +192,27 @@ export class ChatManager {
   private saveState(): void {
     this.saveSelection();
     try {
-      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(this.cachedState()));
+      const chats = this.state.chats.map(chat => this.serializeChat(chat));
+      localStorage.setItem(CHAT_STORAGE_KEY, `{"chats":[${chats.join(',')}],"activeChat":${JSON.stringify(this.state.activeChat)}}`);
     } catch (error) {
       this.recoverStorage(error);
       console.error('Failed to save chat state:', error);
     }
+  }
+
+  /** One chat's JSON, reused across saves until that chat is edited. */
+  private serializeChat(chat: Chat): string {
+    const cached = this.chatJson.get(chat);
+    if (cached !== undefined) return cached;
+    const view = this.compactCache && chat.agent?.sessionId && !chat.sendFailure ? { ...chat, messages: [] } : chat;
+    const json = JSON.stringify(view);
+    this.chatJson.set(chat, json);
+    return json;
+  }
+
+  /** Invalidate a chat's cached JSON after an edit. */
+  private touch(chat: Chat): void {
+    this.chatJson.delete(chat);
   }
 
   createNewChat(title?: string): Chat {
@@ -252,6 +275,7 @@ export class ChatManager {
       chat.title = this.generateChatTitle(message.content);
     }
 
+    this.touch(chat);
     this.saveState();
     return true;
   }
@@ -262,6 +286,7 @@ export class ChatManager {
 
     chat.title = title.trim() || `Chat ${this.state.chats.indexOf(chat) + 1}`;
     chat.updatedAt = Date.now();
+    this.touch(chat);
     this.saveState();
     return true;
   }
@@ -341,6 +366,7 @@ export class ChatManager {
     message.content = newContent;
     message.timestamp = Date.now();
     chat.updatedAt = Date.now();
+    this.touch(chat);
     this.saveState();
     return true;
   }
@@ -354,6 +380,7 @@ export class ChatManager {
 
     chat.messages.splice(messageIndex, 1);
     chat.updatedAt = Date.now();
+    this.touch(chat);
     this.saveState();
     return true;
   }
@@ -366,7 +393,10 @@ export class ChatManager {
   setSendFailure(chatId: string, failure?: Chat['sendFailure']): boolean {
     const chat = this.getChatById(chatId);
     if (!chat) return false;
+    // Most turns clear what is already clear; skip the full-state save then.
+    if (chat.sendFailure === failure) return true;
     chat.sendFailure = failure;
+    this.touch(chat);
     this.saveState();
     return true;
   }
@@ -376,6 +406,7 @@ export class ChatManager {
     const chat = this.state.chats.find(c => c.id === chatId);
     if (!chat) return false;
     chat.agent = agent;
+    this.touch(chat);
     this.saveState();
     return true;
   }
@@ -392,6 +423,7 @@ export class ChatManager {
       if (messages) chat.messages = retainUsage(chat.messages, messages);
       chat.agent = agent;
       if (createdAt && agent.sessionId) chat.createdAt = Math.min(chat.createdAt, createdAt);
+      this.touch(chat);
     } else {
       chat = { id: `chat_${now}_${Math.random().toString(36).substr(2, 9)}`, title, messages: messages ?? [], createdAt: createdAt ?? messages?.find(m => m.timestamp > 0)?.timestamp ?? 0, updatedAt: messages?.at(-1)?.timestamp ?? 0, agent };
       this.state.chats.push(chat);
@@ -402,7 +434,7 @@ export class ChatManager {
   }
 
   /** Refresh a linked transcript without changing selection, drafts or its local title. */
-  syncAgentSession(chatId: string, provider: 'claude' | 'codex', sessionId: string, messages: Message[], cwd?: string): boolean {
+  syncAgentSession(chatId: string, provider: AgentProvider, sessionId: string, messages: Message[], cwd?: string): boolean {
     const chat = this.getChatById(chatId);
     if (!chat?.agent || chat.agent.provider !== provider || chat.agent.sessionId !== sessionId) return false;
     messages = retainUsage(chat.messages, messages);
@@ -410,6 +442,7 @@ export class ChatManager {
     chat.messages = messages;
     if (cwd) chat.agent.cwd = cwd;
     chat.updatedAt = messages.at(-1)?.timestamp ?? chat.updatedAt;
+    this.touch(chat);
     this.saveState();
     return true;
   }

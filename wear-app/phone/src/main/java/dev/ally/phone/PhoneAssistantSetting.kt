@@ -6,7 +6,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
@@ -31,18 +35,24 @@ internal fun PhoneAssistantSetting() {
         val observer = LifecycleEventObserver { _, event -> if(event == Lifecycle.Event.ON_RESUME) held = roles?.isRoleHeld(RoleManager.ROLE_ASSISTANT) == true }
         lifecycle.addObserver(observer); onDispose { lifecycle.removeObserver(observer) }
     }
-    MicroLabel("Phone assistant")
-    Text(if(held && ready) "Ally is your default assistant" else if(held) "Ally is selected · Android assistant disconnected" else "Launch Ally with your Android assistant gesture or button", fontSize=14.sp)
-    if(held && !ready) Text("In Android's Digital assistant settings, choose None, then Ally again to reconnect the power-button gesture.",color=Muted,fontSize=12.sp)
-    TextButton({
-        error = ""
+    // Two plain rows inside the settings card: the assistant role and the power-button gesture.
+    fun openAssistant() { error = ""
         try { launcher.launch(if (!held && roles?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) roles.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT) else Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
-        catch (_: Exception) { error = "Open Android Settings → Apps → Default apps → Digital assistant app → Ally." }
-    }) { Text(if(held) "Assistant settings" else "Use Ally as assistant") }
-    TextButton({
+        catch (_: Exception) { error = "Open Android Settings → Apps → Default apps → Digital assistant app → Ally." } }
+    AssistantRow(if(held) "Default assistant" else "Use Ally as assistant",
+        if(held && ready) "Ally is your Android assistant" else if(held) "Disconnected · choose None, then Ally again" else "Open Ally with the assistant gesture or button", if(held && ready) null else Warm) { openAssistant() }
+    HorizontalDivider(color=Line,thickness=.5.dp,modifier=Modifier.padding(start=16.dp))
+    AssistantRow("Power button", "Hold power to talk to Ally", null) {
         try { launcher.launch(Intent("android.settings.GESTURE_SETTINGS")) }
         catch (_: Exception) { error = "Open Android Settings → System → Gestures → Press and hold power button → Digital assistant." }
-    }) { Text("Power button settings") }
-    Text("Ask Ally to open an app, open a link or prepare a timer. Approve phone actions in Inbox. Android’s system app confirms timers and alarms. Voice starts when you hold the orb.", color=Muted, fontSize=12.sp)
-    if(error.isNotBlank()) Text(error,color=Warm,fontSize=12.sp)
+    }
+    if(error.isNotBlank()) Text(error,color=Warm,fontSize=12.sp,modifier=Modifier.padding(horizontal=16.dp,vertical=8.dp))
+}
+
+@Composable
+private fun AssistantRow(title: String, subtitle: String, tone: androidx.compose.ui.graphics.Color?, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, fontSize = 15.sp); Text(subtitle, color = tone ?: Muted, fontSize = 12.sp) }
+        Glyph("chevron", Modifier.size(14.dp), Muted)
+    }
 }

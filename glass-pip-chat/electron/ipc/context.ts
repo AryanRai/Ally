@@ -1,6 +1,6 @@
 // Clipboard / selected-text context for the "Explain" and "Help" chips.
 import { clipboard, ipcMain } from 'electron';
-import { sendToRenderer } from '../window.js';
+import { getWindow, sendToRenderer } from '../window.js';
 
 let lastClipboardText = '';
 let clipboardMonitorInterval: NodeJS.Timeout | null = null;
@@ -11,6 +11,8 @@ function startClipboardMonitoring() {
   lastClipboardText = clipboard.readText();
   
   clipboardMonitorInterval = setInterval(() => {
+    const win = getWindow();
+    if (win && !win.isVisible()) return;
     const currentText = clipboard.readText();
     if (currentText !== lastClipboardText && currentText.trim()) {
       lastClipboardText = currentText;
@@ -21,7 +23,7 @@ function startClipboardMonitoring() {
           timestamp: Date.now()
         });
     }
-  }, 500); // Check every 500ms
+  }, 1500); // Check every 1500ms
 }
 
 export function stopClipboardMonitoring() {

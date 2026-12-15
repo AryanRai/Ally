@@ -53,19 +53,27 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
     private val model get() = (application as AllyPhoneApplication).model
     private var destination by mutableStateOf<Pair<String, Int>?>(null)
+    private val wallpaper = WallpaperGlass(this)
+    override fun onDestroy() { wallpaper.detach(); super.onDestroy() }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         acceptDestination(intent)
         window.statusBarColor = android.graphics.Color.rgb(12,12,13)
         window.navigationBarColor = android.graphics.Color.rgb(12,12,13)
+        wallpaper.set(PhoneLook.load(DeviceLink.prefs(this)).liquidGlass)
         setContent {
             val prefs = remember { DeviceLink.prefs(this) }
-            var look by remember { mutableStateOf(PhoneLook.load(prefs)) }
-            CompositionLocalProvider(LocalPhoneLook provides look) {
+            var base by remember { mutableStateOf(PhoneLook.load(prefs)) }
+            val pc by dev.ally.device.SharedLook.state.collectAsState()
+            var matching by remember { mutableStateOf(dev.ally.device.SharedLook.matching(prefs)) }
+            val look = remember(base, pc, matching) { base.synced(if (matching) pc else null) }
+            val match = LookMatch(matching, pc != null) { matching = it; dev.ally.device.SharedLook.setMatching(this, it); AllyAgentWidget.render(this) }
+            LaunchedEffect(look.liquidGlass) { wallpaper.set(look.liquidGlass) }
+            CompositionLocalProvider(LocalPhoneLook provides look, LocalLookMatch provides match) {
             val body = TextStyle(fontFamily=Geist,fontSize=14.sp,lineHeight=22.sp)
             MaterialTheme(colorScheme=darkColorScheme(primary=White,onPrimary=Ink,background=Ink,surface=Panel,onSurface=White,outline=Line),
                 typography=Typography(bodyLarge=body,bodyMedium=body,bodySmall=body.copy(fontSize=12.sp),labelLarge=body, labelMedium=body.copy(fontSize=12.sp))) {
-                Surface(Modifier.fillMaxSize(),color=Ink,contentColor=White) { PhoneApp(model,destination) { look=it; it.save(prefs); AllyAgentWidget.render(this) } }
+                Surface(Modifier.fillMaxSize(),color=if(look.liquidGlass && GLASS_SUPPORTED) Color.Transparent else Ink,contentColor=White) { PhoneApp(model,destination) { base=it; it.save(prefs); AllyAgentWidget.render(this) } }
             }
             }
         }
@@ -89,7 +97,7 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra("allyAgentMonitor")
             window.decorView.post { dev.ally.device.AllyAssistantService.showMonitor() }
         }
-        intent.getStringExtra("openChat")?.takeIf { it.matches(Regex("(codex|claude):[\\w-]{8,100}")) }?.let {
+        intent.getStringExtra("openChat")?.takeIf { dev.ally.device.ChatKey.valid(it) }?.let {
             model.select(it); destination = "Chat" to ((destination?.second ?: 0)+1); intent.removeExtra("openChat")
         }
         if (intent.action == Intent.ACTION_ASSIST || intent.getBooleanExtra("allyAssistant", false)) {
@@ -126,6 +134,8 @@ private fun PhoneApp(model: PhoneModel,destination: Pair<String,Int>?, changeLoo
         }
     }
     val drawer = rememberDrawerState(DrawerValue.Closed)
+    val recents by model.recents.collectAsStateWithLifecycle()
+    LaunchedEffect(drawer.isOpen) { if (drawer.isOpen) model.loadRecents() }
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val monitorContext=LocalContext.current
@@ -138,36 +148,25 @@ private fun PhoneApp(model: PhoneModel,destination: Pair<String,Int>?, changeLoo
     LaunchedEffect(destination) { destination?.let { navigate(it.first) } }
     BackHandler(drawer.isOpen || page!="Chat") { if(drawer.isOpen) scope.launch { drawer.close() } else page="Chat" }
     ModalNavigationDrawer(drawerState=drawer,gesturesEnabled=true,drawerContent={
-        ModalDrawerSheet(drawerContainerColor=Ink,drawerShape=RoundedCornerShape(0.dp),modifier=Modifier.widthIn(max=320.dp)) {
-            Row(Modifier.fillMaxWidth().padding(start=24.dp,end=8.dp,top=12.dp,bottom=28.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text("ALLY",fontFamily=Tanker,fontSize=30.sp,modifier=Modifier.weight(1f))
-                IconControl("close","Close navigation") { scope.launch { drawer.close() } }
-            }
-            listOf(Triple("chat","Chat","Current conversation"),Triple("folder","Chats","Your conversations"),Triple("inbox","Inbox",if(inbox.isEmpty()) "All caught up" else "${dev.ally.device.DeviceAlerts.ordered(inbox).count { dev.ally.device.DeviceAlerts.blocking(it) }} need you · ${inbox.size} alerts"),Triple("styles","Styles","Orb, colours & glow"),Triple("settings","Settings","Voice, connection & alerts")).forEach { (icon,target,detail) ->
-                Row(Modifier.padding(horizontal=12.dp,vertical=3.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if(page==target) Panel else Color.Transparent).clickable { navigate(target) }.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)) {
-                    Glyph(icon,color=if(page==target) White else Muted)
-                    Column { Text(target,fontSize=15.sp); Text(detail,color=Muted,fontSize=11.sp) }
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick={ model.cancelRecording(); keyboard?.hide(); scope.launch { drawer.close() }; if(!dev.ally.device.AllyAssistantService.showMonitor()) android.widget.Toast.makeText(monitorContext,"Select Ally as your assistant first",android.widget.Toast.LENGTH_SHORT).show() },modifier=Modifier.padding(horizontal=20.dp)) { Text("Agent monitor",color=White) }
-            HorizontalDivider(color=Line)
-            Row(Modifier.padding(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(5.dp).background(if(link=="Connected") Color(0xff95b6a1) else Muted,CircleShape))
-                MicroLabel(if(link=="Connected") "Desktop connected" else link)
-            }
+        ModalDrawerSheet(drawerContainerColor=if(LocalPhoneLook.current.liquidGlass && GLASS_SUPPORTED) Ink.copy(alpha=.72f) else Ink,drawerShape=RoundedCornerShape(topEnd=24.dp,bottomEnd=24.dp),modifier=Modifier.widthIn(max=330.dp)) {
+            val blocking = dev.ally.device.DeviceAlerts.ordered(inbox).count { dev.ally.device.DeviceAlerts.blocking(it) }
+            DrawerPanel(state,page,link,if(inbox.isEmpty()) "All caught up" else "$blocking need you · ${inbox.size} alerts",blocking,!state.recording && !state.transcribing,
+                onNew={ model.newChat(); navigate("Chat") },onPage={ navigate(it) },onChat={ id -> model.select(id); navigate("Chat") },
+                onMonitor={ model.cancelRecording(); keyboard?.hide(); scope.launch { drawer.close() }; if(!dev.ally.device.AllyAssistantService.showMonitor()) android.widget.Toast.makeText(monitorContext,"Select Ally as your assistant first",android.widget.Toast.LENGTH_SHORT).show() },
+                onClose={ scope.launch { drawer.close() } },
+                inbox=inbox,recents=recents,
+                onChief={ monitorContext.startActivity(Intent(monitorContext,dev.ally.phone.call.ChiefThreadActivity::class.java)) })
         }
     }) {
+        Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=3.dp),verticalAlignment=Alignment.CenterVertically) {
-                IconControl(if(page=="Chat") "menu" else "back",if(page=="Chat") "Open navigation" else "Back to chat") { if(page=="Chat") { keyboard?.hide(); scope.launch { drawer.open() } } else page="Chat" }
-                Text("ALLY",fontFamily=Tanker,fontSize=23.sp,letterSpacing=.7.sp,modifier=Modifier.padding(start=6.dp))
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.size(5.dp).background(if(link=="Connected") Color(0xff95b6a1) else Muted,CircleShape))
-                MicroLabel(when { link=="Connected" -> "Connected"; link.contains("connecting",true) -> "Connecting"; link=="Not connected" -> "Alerts off"; else -> "Offline" },Modifier.padding(start=7.dp,end=8.dp))
-                IconControl("new","New chat",!state.recording && !state.transcribing) { model.newChat(); page="Chat" }
-            }
-            HorizontalDivider(color=Line,thickness=.5.dp)
+            val context = LocalContext.current
+            TopBar(page,state.selected?.title?.replace(Regex("\\s+")," ").orEmpty(),
+                listOfNotNull(state.selected?.engine, state.selected?.cwd?.let(::folderName), if(link=="Connected") null else if(link.contains("connecting",true)) "Connecting" else "Offline").joinToString(" · ").ifBlank { if(link=="Connected") "Connected" else "Offline" },
+                link,!state.recording && !state.transcribing,
+                onMenu={ keyboard?.hide(); scope.launch { drawer.open() } },onBack={ page="Chat" },onTitle={ navigate("Chats") },
+                onCall={ context.startActivity(Intent(context,dev.ally.phone.call.ChiefThreadActivity::class.java)) },
+                onNew={ model.newChat(); page="Chat" })
             pendingRequests.firstOrNull()?.let { request ->
                 TextButton({ model.select(request.optString("chatId")); navigate("Chat") },enabled=!state.recording && !state.transcribing,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {
                     Text("${pendingRequests.size} ${if(pendingRequests.size == 1) "request needs" else "requests need"} your answer · Open chat",color=Warm,fontSize=12.sp)
@@ -175,22 +174,19 @@ private fun PhoneApp(model: PhoneModel,destination: Pair<String,Int>?, changeLoo
             }
             when(page) {
                 "Chat" -> {
-                    if(state.selected!=null) Row(Modifier.fillMaxWidth().clickable { navigate("Chats") }.padding(horizontal=24.dp,vertical=16.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(state.selected!!.title.replace(Regex("\\s+")," "),fontFamily=Geist,fontSize=15.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            MicroLabel(folderName(state.selected!!.cwd),Modifier.padding(top=5.dp))
-                        }
-                        Glyph("down",Modifier.padding(start=12.dp).size(16.dp),Muted)
-                    }
                     Conversation(state,model,Modifier.weight(1f),readerVisible=drawer.isClosed,onBrowse={ navigate("Chats") })
                     dev.ally.device.MessageQueueStack(state.queue,state.queueChanging,state.queueError,model::queueChange,Modifier.padding(horizontal=12.dp,vertical=4.dp))
-                    Composer(state,draft,{draft=it},model) { submittedDrafts[state.selected?.id] = draft to listOf(state.share.text, draft).filter { it.isNotBlank() }.joinToString("\n\n"); model.send(draft); keyboard?.hide() }
+                    ComposerBar(state,draft,{draft=it},model,link,onChief={ context.startActivity(Intent(context,dev.ally.phone.call.ChiefThreadActivity::class.java)) }) { submittedDrafts[state.selected?.id] = draft to listOf(state.share.text, draft).filter { it.isNotBlank() }.joinToString("\n\n"); model.send(draft); keyboard?.hide() }
                 }
                 "Chats" -> ChatLibrary(state,model,Modifier.weight(1f)) { page="Chat" }
                 "Inbox" -> AlertInbox(inbox,(state.chats+state.running+listOfNotNull(state.selected)).distinctBy { it.id },Modifier.weight(1f)) { id -> navigate("Chat"); model.select(id) }
                 "Styles" -> PhoneAppearance(Modifier.weight(1f),changeLook)
                 "Settings" -> PhoneSettings(link,Modifier.weight(1f)) { navigate("Styles") }
             }
+        }
+        // Lights while the reply is being written (or while listening), not while the agent only thinks.
+        val writing = dev.ally.device.rememberTextGrowing(if (state.busy || state.externalRunning) state.liveText else "")
+        PhoneScreenHalo(state.recording || writing, Modifier.matchParentSize())
         }
     }
 }
@@ -263,10 +259,9 @@ private fun Conversation(state: PhoneState,model: PhoneModel,modifier: Modifier,
                         }
                     } else {
                         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp),modifier=Modifier.padding(bottom=10.dp)) {
-                            PresenceOrb(Modifier.size(24.dp)); MicroLabel(state.selected?.provider ?: state.provider)
+                            PresenceOrb(Modifier.size(24.dp)); MicroLabel(state.selected?.engine ?: dev.ally.device.ChatKey.short(state.provider),color=providerColor(state.selected?.provider ?: state.provider))
                         }
-                        ChatActivity(message.steps, message.commentary, message.timeline, running = state.externalRunning && message.id == state.messages.lastOrNull()?.id, durationMs = message.durationMs, activity = "Working in another app…", requests=entry.requests)
-                        if (message.text.isNotBlank()) MessageBody(message.text)
+                        AssistantTurn(message.steps, message.commentary, message.timeline, message.plan, message.text, running = state.externalRunning && message.id == state.messages.lastOrNull()?.id, durationMs = message.durationMs, activity = "Working in another app…", requests=entry.requests)
                         message.cards.forEachIndexed { index, card -> key(message.id, index) {
                             Spacer(Modifier.height(16.dp))
                             ReplyCardView(card, !state.busy && !state.loading && !state.recording && !state.transcribing, model::send)
@@ -277,28 +272,29 @@ private fun Conversation(state: PhoneState,model: PhoneModel,modifier: Modifier,
                 }
             }
             if(state.busy) item(key="live-activity") {
-                ChatActivity(state.steps, state.progress.filter { it.kind == "commentary" }.map { it.text }, state.timeline, running=true, startedAt=state.activityStartedAt, activity=state.activity, requests=activeRequests)
+                AssistantTurn(state.steps, state.progress.filter { it.kind == "commentary" }.map { it.text }, state.timeline, state.plan, "", running=true, startedAt=state.activityStartedAt, activity=state.activity, requests=activeRequests)
             }
             if(state.speaking) item(key="stop-progress-audio") { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) { IconControl("stop", "Stop reply audio", onClick=model::stopSpeaking) } }
             if(state.speechError.isNotBlank()) item(key="speech-status") { Text(state.speechError,color=Muted,fontSize=12.sp) }
-            if(state.liveText.isNotBlank() || state.liveAttachments.isNotEmpty()) item(key="live-reply") { Column {
-                MicroLabel(if(state.busy) "Reply in progress" else "Latest reply",Modifier.padding(bottom=10.dp))
-                MessageBody(state.liveText)
+            // While the turn runs, an ordered timeline already shows the reply text in place; liveText still drives the glow.
+            val liveInline = state.busy && dev.ally.device.chatTimelineHasText(state.timeline)
+            if((state.liveText.isNotBlank() && !liveInline) || state.liveAttachments.isNotEmpty()) item(key="live-reply") { Column {
+                if(!liveInline) { MicroLabel(if(state.busy) "Reply in progress" else "Latest reply",Modifier.padding(bottom=10.dp))
+                MessageBody(state.liveText) }
                 AttachmentView(state.liveAttachments.filterNot { asset -> state.steps.any { step -> step.attachments.any { it.id == asset.id } } })
             } }
-            if(state.externalRunning && state.messages.lastOrNull()?.let { it.role == "assistant" && (it.steps.isNotEmpty() || it.commentary.isNotEmpty() || it.timeline.isNotEmpty()) } != true) item(key="external-activity") {
+            if(state.externalRunning && state.messages.lastOrNull()?.let { it.role == "assistant" && (it.steps.isNotEmpty() || it.commentary.isNotEmpty() || it.timeline.isNotEmpty() || it.plan != null) } != true) item(key="external-activity") {
                 ChatActivity(emptyList(), emptyList(), running=true, activity="Working in another app…")
             }
             if(state.syncStatus.isNotBlank()) item(key="sync-status") { Text(state.syncStatus,color=Muted,fontSize=12.sp) }
             state.approval?.takeIf { approval -> requests.none { it.optString("id") == approval.optString("id") } }?.let { approval -> item(key="approval") { ChatApproval(approval,state.loading,model::answer) } }
-            if(state.inputStatus.isNotBlank()) item(key="input-status") { Column {
-                Text(state.inputStatus,color=Muted,fontSize=12.sp)
-                if(state.inputStatus.contains("unconfirmed")) Row {
-                    TextButton(model::retry,enabled=!state.loading) { Text("Retry input") }
-                    TextButton(model::dismissInput,enabled=!state.loading) { Text("Dismiss") }
-                }
-            } }
-            if(state.error.isNotBlank()) item(key="error") { Column(Modifier.border(1.dp,Warm.copy(alpha=.3f),RoundedCornerShape(8.dp)).padding(16.dp)) { Text(state.error,color=Warm,fontSize=13.sp); TextButton(model::retry,enabled=!state.loading) { Text("Retry connection") }; TextButton(model::dismissInput,enabled=!state.loading) { Text("Dismiss error") } } }
+            if(state.inputStatus.isNotBlank()) item(key="input-status") {
+                val uncertain = state.inputStatus.startsWith("Your last message may not have arrived")
+                StatusNote(state.inputStatus, if (uncertain) Warm else Muted, if (uncertain) "Resend" to model::retry else null, if (uncertain) "Discard" to model::dismissInput else null, !state.loading)
+            }
+            // Stopping is something you did, not a failure: a quiet note like Claude's "Interrupted", no buttons.
+            if(state.error == "Stopped by you") item(key="error") { StatusNote("You stopped this response", Muted, null, null, true) }
+            else if(state.error.isNotBlank()) item(key="error") { StatusNote(state.error, Warm, "Try again" to model::retry, "Dismiss" to model::dismissInput, !state.loading) }
         }
         if (awayFromLatest && !state.recording && !state.transcribing) FilledTonalButton(
             onClick = { followLatest = true; scrollScope.launch { scroll.animateScrollToItem((scroll.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) } },
@@ -309,98 +305,6 @@ private fun Conversation(state: PhoneState,model: PhoneModel,modifier: Modifier,
             Text(state.liveTranscript.ifBlank { if(state.transcribing) "Finishing your words…" else "Listening…" },fontSize=12.sp,color=White,maxLines=3,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
             TextButton(model::cancelRecording,modifier=Modifier.height(48.dp)) { Text("Cancel voice",color=Muted,fontSize=11.sp) }
         }
-    }
-}
-
-@Composable
-private fun Composer(state: PhoneState,draft: String,onDraft: (String)->Unit,model: PhoneModel,send: ()->Unit) {
-    var permissions by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { model.importUris(it) }
-    val editable = !state.loading && !state.pendingSend && !state.importingShare && !state.recording && !state.transcribing
-    Column(Modifier.fillMaxWidth().background(Ink).border(BorderStroke(.5.dp,Line)).padding(horizontal=16.dp,vertical=10.dp)) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            Box(Modifier.size(4.dp).background(White)); MicroLabel(state.selected?.provider ?: state.provider,Modifier.padding(start=8.dp))
-            Text(" / ",color=Muted,fontSize=10.sp)
-            MicroLabel(state.selected?.cwd?.let(::folderName) ?: "Personal",Modifier.weight(1f))
-            Box {
-                TextButton({permissions=true},enabled=!state.permissionChanging && !state.recording && !state.transcribing && state.selected!=null,contentPadding=PaddingValues(horizontal=8.dp,vertical=0.dp),modifier=Modifier.height(48.dp)) {
-                    Glyph("shield",Modifier.size(12.dp),if(state.permission=="full") Warm else Muted)
-                    MicroLabel(when(state.permission) { "edit" -> "Can edit"; "full" -> "Full access"; else -> "Read only" },Modifier.padding(start=6.dp),if(state.permission=="full") Warm else Muted)
-                }
-                DropdownMenu(permissions,{permissions=false},containerColor=Panel) {
-                    listOf("readonly" to "Read only","edit" to "Edit files","full" to "Full access").forEach { (value,label) -> DropdownMenuItem(text={Text(label)},enabled=!state.permissionChanging,onClick={model.permission(value);permissions=false}) }
-                }
-            }
-        }
-        if (state.permissionStatus.isNotBlank()) Text(state.permissionStatus, color=Muted, fontSize=12.sp)
-        if (state.importingShare) Text("Copying shared content…", color=Muted, fontSize=12.sp)
-        if (state.share.text.isNotBlank() || state.share.files.isNotEmpty()) Column(Modifier.fillMaxWidth().heightIn(max=180.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("Shared draft · review before sending",fontSize=12.sp,color=Muted,modifier=Modifier.weight(1f))
-                TextButton(model::discardShare,enabled=editable) { Text("Discard") }
-            }
-            if (state.share.text.isNotBlank()) OutlinedTextField(state.share.text,model::shareText,enabled=editable,maxLines=3,modifier=Modifier.fillMaxWidth(),label={Text("Shared text")})
-            state.share.files.forEach { file -> Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(file.name,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
-                TextButton({model.removeShared(file.key)},enabled=editable) { Text("Remove") }
-            } }
-        }
-        VoiceControl(state,model,draft.isBlank() && state.share.text.isBlank() && state.share.files.isEmpty())
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Panel).border(1.dp,if(draft.isNotBlank()) White.copy(alpha=.22f) else Line,RoundedCornerShape(26.dp)).padding(5.dp),verticalAlignment=Alignment.CenterVertically) {
-            IconButton({picker.launch(arrayOf("*/*"))},enabled=editable,modifier=Modifier.size(48.dp).semantics { contentDescription="Attach images or files" }) { Text("+",fontSize=24.sp) }
-            BasicTextField(draft,{onDraft(it.take(12000))},enabled=editable,modifier=Modifier.weight(1f).padding(horizontal=6.dp,vertical=9.dp).heightIn(min=24.dp,max=128.dp).semantics { contentDescription="Message Ally" },textStyle=TextStyle(color=White,fontFamily=Geist,fontSize=14.sp,lineHeight=22.sp),cursorBrush=SolidColor(White),maxLines=5,decorationBox={ inner -> if(draft.isEmpty()) Text("Hey, what’s on your mind?",color=Muted,fontSize=13.sp); inner() })
-            val enabled=(state.selected!=null && (draft.isNotBlank() || state.share.text.isNotBlank() || state.share.files.isNotEmpty()) && editable)
-            if(state.busy || state.canStop) IconButton(onClick=model::stop,modifier=Modifier.size(48.dp).semantics { contentDescription="Stop response" }) { Glyph("stop",Modifier.size(18.dp),Muted) }
-            else if(state.resumeToken != null && !state.externalRunning) IconButton(onClick=model::resume,enabled=!state.loading,modifier=Modifier.size(48.dp).semantics { contentDescription="Resume response" }) { Text("▶",color=White) }
-            IconButton(onClick=send,enabled=enabled,modifier=Modifier.size(48.dp).semantics { contentDescription=if(state.busy || state.externalRunning) (if(state.inputMode=="queue") "Queue message" else "Steer now") else "Send message" }) {
-                Box(Modifier.size(34.dp).background(if(enabled) White else Color.White.copy(alpha=.06f),CircleShape),contentAlignment=Alignment.Center) { Glyph("send",Modifier.size(18.dp),if(enabled) Ink else Muted) }
-            }
-        }
-        if (state.busy || state.externalRunning) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            listOf("queue" to "Queue", "steer" to "Steer now").forEach { (mode, label) ->
-                TextButton({model.inputMode(mode)}, enabled=editable) { Text((if(state.inputMode==mode) "✓ " else "")+label, fontSize=12.sp) }
-            }
-            Text(if(state.inputMode=="queue") "After this response" else "Guide current work",color=Muted,fontSize=10.sp,modifier=Modifier.align(Alignment.CenterVertically))
-        }
-        Spacer(Modifier.height(5.dp))
-    }
-}
-
-@Composable
-private fun VoiceControl(state: PhoneState,model: PhoneModel,draftEmpty: Boolean) {
-    val context=LocalContext.current
-    val review=DeviceLink.prefs(context).getBoolean("phone.voice.review",false)
-    val keyboard=LocalSoftwareKeyboardController.current
-    val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if(!granted) model.voiceError("Microphone permission is needed to talk. You can still type.")
-    }
-    val enabled=state.selected!=null && !state.loading && !state.transcribing && draftEmpty
-    val currentEnabled by rememberUpdatedState(enabled)
-    val recording by rememberUpdatedState(state.recording)
-    val start by rememberUpdatedState<()->Unit>({
-        keyboard?.hide()
-        if(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) model.startRecording()
-        else permission.launch(Manifest.permission.RECORD_AUDIO)
-    })
-    Column(Modifier.fillMaxWidth().padding(bottom=8.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-        Box(contentAlignment=Alignment.Center) {
-        PhoneActivityGlow(state.recording || state.speaking || state.transcribing || state.busy,Modifier.size(width=240.dp,height=100.dp))
-        PresenceOrb(Modifier.size(100.dp).semantics {
-            contentDescription=if(state.recording) "Listening. Release to ${if(review) "review" else "send"}." else "Hold to talk to Ally"
-            role=Role.Button
-            onClick(label="Start or finish voice message") { if(recording) model.finishRecording() else if(currentEnabled) start(); true }
-        }.pointerInput(Unit) {
-            detectTapGestures(onPress={
-                if(currentEnabled) {
-                    start()
-                    try { if(tryAwaitRelease()) model.finishRecording() else model.cancelRecording() }
-                    catch(e: kotlinx.coroutines.CancellationException) { model.cancelRecording(); throw e }
-                }
-            })
-        },state.recording || state.transcribing || state.busy,if(state.recording) state.microphoneLevel else state.speakerLevel,state.recording,state.speaking && !state.recording)
-        }
-        Text(when { state.recording -> "Listening · ${state.recordingSeconds.toInt()}s · release to ${if(review) "review" else "send"}"; state.transcribing -> "Finishing your words…"; state.speaking -> "Ally is speaking"; !draftEmpty -> "Send your draft to talk"; state.busy -> "Hold to add input · keeps working"; else -> "Hold to talk · up to 5 minutes" },fontSize=11.sp,color=if(state.recording) LocalPhoneLook.current.palette.colors[2] else Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.height(24.dp))
-
     }
 }
 
@@ -417,9 +321,9 @@ private fun ChatLibrary(state: PhoneState,model: PhoneModel,modifier: Modifier,o
     LazyColumn(modifier.fillMaxWidth(),contentPadding=PaddingValues(24.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
         item { MicroLabel("Your workspace"); Text("Conversations",fontFamily=Geist,fontSize=29.sp,letterSpacing=(-.8).sp,modifier=Modifier.padding(top=8.dp,bottom=20.dp)) }
         item { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Panel).padding(horizontal=14.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) { Glyph("search",Modifier.size(17.dp),Muted); BasicTextField(search,{search=it},textStyle=TextStyle(color=White,fontFamily=Geist,fontSize=14.sp),singleLine=true,cursorBrush=SolidColor(White),modifier=Modifier.weight(1f).semantics { contentDescription="Search conversations" },decorationBox={inner -> if(search.isEmpty()) Text("Search chats or projects",color=Muted,fontSize=13.sp); inner() }) } }
-        item { Row(Modifier.padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)) { listOf("codex","claude").forEach { provider ->
+        item { Row(Modifier.padding(vertical=10.dp).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) { dev.ally.device.ChatKey.providers.keys.forEach { provider ->
             val selected=state.provider==provider
-            TextButton({model.catalog(provider)},enabled=!state.loading,shape=RoundedCornerShape(8.dp),colors=ButtonDefaults.textButtonColors(containerColor=if(selected) Panel else Color.Transparent),contentPadding=PaddingValues(horizontal=18.dp)) { Text(provider.replaceFirstChar { it.uppercase() },color=if(selected) White else Muted,fontSize=13.sp) }
+            TextButton({model.catalog(provider)},enabled=!state.loading,shape=RoundedCornerShape(8.dp),colors=ButtonDefaults.textButtonColors(containerColor=if(selected) Panel else Color.Transparent),contentPadding=PaddingValues(horizontal=18.dp)) { Box(Modifier.size(6.dp).background(providerColor(provider),CircleShape)); Text(dev.ally.device.ChatKey.short(provider),color=if(selected) White else Muted,fontSize=13.sp,modifier=Modifier.padding(start=6.dp)) }
         } } }
         item { Text("Switch freely · each chat keeps working",color=Muted,fontSize=12.sp) }
         item { MicroLabel("Running · ${state.running.size}",color=Warm) }
@@ -454,7 +358,7 @@ private fun LibraryChoice(chat: PhoneChat,selectedId: String?,enabled: Boolean,c
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if(chat.id==selectedId) Panel else Color.Transparent).clickable(enabled=enabled,onClick=choose).padding(horizontal=12.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically) {
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Text(chat.title.replace(Regex("\\s+")," "),fontSize=14.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-            Text("${if(chat.provider=="codex") "Codex" else "Claude"} · ${folderName(chat.cwd)}",fontSize=10.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Row(verticalAlignment=Alignment.CenterVertically) { ProviderTag(chat.provider,label=chat.engine); Text(folderName(chat.cwd),fontSize=10.sp,color=Muted,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.padding(start=6.dp)) }
         }
         if(chat.unread) PhoneUnreadDot()
         if(chat.id==selectedId) Glyph("check",Modifier.padding(start=12.dp).size(14.dp),Muted)
@@ -474,90 +378,120 @@ private fun PhoneSettings(link: String,modifier: Modifier, appearance: ()->Unit)
     var token by remember { mutableStateOf(prefs.getString("token","")!!) }
     var error by remember { mutableStateOf("") }
     val permission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> if(allowed) DeviceLink.start(context) }
-    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(22.dp)) {
-        Column { MicroLabel("Make yourself at home"); Text("Settings",fontFamily=Geist,fontSize=29.sp,modifier=Modifier.padding(top=8.dp)) }
-        SettingRow("shield", "Phone Codex", "Sign in and run a chat on this phone") {
-            context.startActivity(Intent(context,dev.ally.phone.codex.CodexPhoneActivity::class.java))
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+        SettingsGroup(null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                PresenceOrb(Modifier.size(36.dp)); Column(Modifier.padding(start=12.dp).weight(1f)) { Text("Your PC",fontSize=15.sp); Text(link,color=Muted,fontSize=12.sp) }
+            }
+            GroupDivider()
+            SettingRow("shield","Pairing","Private connection to Ally",onClick={pairing=!pairing})
+            if(pairing) Column(Modifier.padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(endpoint,{endpoint=it},label={Text("HTTPS bridge address")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp))
+                OutlinedTextField(token,{token=it},label={Text("Pairing token")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp))
+                Button({
+                    if(!endpoint.trim().startsWith("https://") || token.isBlank()) error="Enter an HTTPS address and pairing token."
+                    else { prefs.edit().putString("endpoint",endpoint.trim()).putString("token",token.trim()).apply(); DeviceLink.stop(context); error=""; pairing=false
+                        if(android.os.Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS) else DeviceLink.start(context)
+                    }
+                },shape=RoundedCornerShape(50)) { Text("Save & connect") }
+                if(error.isNotEmpty()) Text(error,color=Warm,fontSize=12.sp)
+            }
+            GroupDivider()
+            SettingRow("chat",if(prefs.getBoolean("deviceConnected",false)) "Disconnect" else "Keep connected","Receive notes while Ally is in the background") {
+                if(prefs.getBoolean("deviceConnected",false)) DeviceLink.stop(context)
+                else if(android.os.Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else DeviceLink.start(context)
+            }
         }
-        Row(Modifier.fillMaxWidth().border(1.dp,Line,RoundedCornerShape(8.dp)).padding(18.dp),verticalAlignment=Alignment.CenterVertically) {
-            PresenceOrb(Modifier.size(42.dp)); Column(Modifier.padding(start=12.dp).weight(1f)) { Text("Your desktop",fontSize=15.sp); Text(link,color=Muted,fontSize=12.sp) }
+        SettingsGroup("Chief & voice") {
+            var powerChief by remember { mutableStateOf(prefs.getBoolean("phone.assistant.chief",true)) }
+            ToggleRow("Power button talks to Chief","Off picks a chat instead",powerChief) { powerChief=it; prefs.edit().putBoolean("phone.assistant.chief",it).apply() }
+            GroupDivider()
+            ToggleRow("Review before sending","Put your words in the composer when you release",reviewVoice) { reviewVoice=it; prefs.edit().putBoolean("phone.voice.review",it).apply() }
+            GroupDivider()
+            PhoneAssistantSetting()
+            GroupDivider()
+            SettingRow("shield","Microphone & app permissions","Manage access in Android settings") {
+                context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:${context.packageName}")))
+            }
         }
-        PhoneAssistantSetting()
-        SettingRow("styles","Phone notch","Optional top pill, event cards and control glow") {
-            context.startActivity(Intent(context,dev.ally.phone.notch.PhoneNotchSettingsActivity::class.java))
+        SettingsGroup("Notifications") {
+            ToggleRow("Quiet hours","10 pm–8 am",quiet) { quiet=it; prefs.edit().putBoolean("deviceQuietHours",it).apply() }
+            GroupDivider()
+            ToggleRow("Mute alerts","Still listed in Activity",muted) { muted=it; prefs.edit().putBoolean("muted",it).apply() }
+            GroupDivider()
+            SettingRow("inbox","Android notification settings","Sound, vibration & notification access") {
+                context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))
+            }
         }
-        SettingRow("shield","Hold-close handoff","Hold near your PC · cancellable bottom card") {
-            context.startActivity(Intent(context,PhysicalTapSettingsActivity::class.java))
+        SettingsGroup("Appearance") {
+            SettingRow("styles","Styles","Orb, colours, glow & motion",appearance)
+            GroupDivider()
+            SettingRow("styles","Phone notch","Top pill, event cards and control glow") {
+                context.startActivity(Intent(context,dev.ally.phone.notch.PhoneNotchSettingsActivity::class.java))
+            }
+            GroupDivider()
+            ToggleRow("Touch feedback","Gentle pulses for voice, sends and decisions",haptics) { haptics=it; prefs.edit().putBoolean("phone.haptics",it).apply(); if(it) PhoneHaptics.pulse(context,true) }
         }
-        SettingRow("styles","Styles","Orb, colours, glow & motion",appearance)
-        SettingRow("shield","Device access","Transport readiness · pair from your watch") {
-            context.startActivity(Intent(context,dev.ally.device.DeviceAccessActivity::class.java))
+        SettingsGroup("Engines & devices") {
+            SettingRow("phone","Codex on this phone","Auto, this phone or PC; sign in to run here") {
+                context.startActivity(Intent(context,dev.ally.phone.codex.CodexPhoneActivity::class.java))
+            }
+            GroupDivider()
+            val holdOn=prefs.getBoolean("hold.enabled",false)
+            val holdNote=when{ !holdOn->"Off · hold your phone by your PC to hand off"; AllyControlService.instance==null->"Needs Ally accessibility · tap to fix"; else->"On · hold your phone by your PC to hand off" }
+            SettingRow("shield","Hold-close handoff",holdNote) {
+                context.startActivity(Intent(context,PhysicalTapSettingsActivity::class.java))
+            }
+            GroupDivider()
+            SettingRow("laptop","Let your PC reach this phone","Wireless-debugging pairing for mirroring and installs") {
+                context.startActivity(Intent(context,dev.ally.device.DeviceAccessActivity::class.java))
+            }
         }
-        SettingRow("play","Video continuation","Continue reviewed YouTube playback on your PC") {
-            context.startActivity(Intent(context,MediaHandoffActivity::class.java))
-        }
-        SettingRow("shield","Phone viewer","Review a pending PC screen-sharing request") {
-            context.startActivity(Intent(context,PhoneStreamActivity::class.java))
-        }
-        HorizontalDivider(color=Line)
-        ToggleRow("Touch feedback","Gentle pulses for voice, sends and decisions",haptics) { haptics=it; prefs.edit().putBoolean("phone.haptics",it).apply(); if(it) PhoneHaptics.pulse(context) }
-        TextButton({PhoneHaptics.pulse(context,true)},enabled=haptics) { Text("Test touch feedback") }
-        MicroLabel("Voice")
-        ToggleRow("Review before sending","Put your words in the composer when you release",reviewVoice) { reviewVoice=it; prefs.edit().putBoolean("phone.voice.review",it).apply() }
-        Text("Hold the orb to talk for up to 5 minutes. Release to send, or review first. Cancel voice discards the recording. Live speech uses Google; unavailable sections use desktop transcription.",color=Muted,fontSize=12.sp,lineHeight=20.sp)
-        SettingRow("shield","Microphone & app permissions","Manage access in Android settings") {
-            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:${context.packageName}")))
-        }
-        HorizontalDivider(color=Line)
-        MicroLabel("Connection")
-        SettingRow("shield","Pairing","Private connection to Ally",onClick={pairing=!pairing})
-        if(pairing) Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            OutlinedTextField(endpoint,{endpoint=it},label={Text("HTTPS bridge address")},singleLine=true,modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(8.dp))
-            OutlinedTextField(token,{token=it},label={Text("Pairing token")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(8.dp))
-            Button({
-                if(!endpoint.trim().startsWith("https://") || token.isBlank()) error="Enter an HTTPS address and pairing token."
-                else { prefs.edit().putString("endpoint",endpoint.trim()).putString("token",token.trim()).apply(); DeviceLink.stop(context); error=""; pairing=false
-                    if(android.os.Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS) else DeviceLink.start(context)
-                }
-            },shape=RoundedCornerShape(8.dp)) { Text("Save & connect") }
-            if(error.isNotEmpty()) Text(error,color=Warm,fontSize=12.sp)
-        }
-        SettingRow("chat",if(prefs.getBoolean("deviceConnected",false)) "Disconnect" else "Keep connected","Receive notes while Ally is in the background") {
-            if(prefs.getBoolean("deviceConnected",false)) DeviceLink.stop(context)
-            else if(android.os.Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            else DeviceLink.start(context)
-        }
-        HorizontalDivider(color=Line)
-        MicroLabel("Notifications")
-        ToggleRow("Quiet hours","10 pm–8 am",quiet) { quiet=it; prefs.edit().putBoolean("deviceQuietHours",it).apply() }
-        ToggleRow("Mute alerts","Keep notes in your inbox",muted) { muted=it; prefs.edit().putBoolean("muted",it).apply() }
-        SettingRow("inbox","Android notification settings","Sound, vibration & notification access") {
-            context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))
-        }
-        HorizontalDivider(color=Line)
-        Text("You’re in control",fontSize=16.sp)
-        Text("Choose permissions in each conversation. Device actions always need your approval. Keep connected shows an ongoing Android notification.",color=Muted,fontSize=12.sp,lineHeight=20.sp)
-        MicroLabel("Ally / Android",Modifier.padding(top=12.dp))
+        Text("Choose access in each conversation. Device actions, payments and deletions always need your approval on a device.",color=Muted,fontSize=12.sp,lineHeight=18.sp,modifier=Modifier.padding(horizontal=8.dp,vertical=12.dp))
     }
 }
 
+/** A titled rounded card of rows, like the grouped lists in Claude's and ChatGPT's settings. */
 @Composable
-private fun SettingRow(icon: String,title: String,subtitle: String,onClick: ()->Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-        Glyph(icon,color=Muted); Column(Modifier.weight(1f)) { Text(title,fontSize=14.sp); Text(subtitle,color=Muted,fontSize=11.sp,lineHeight=17.sp) }; Glyph("chevron",Modifier.size(15.dp),Muted)
+internal fun SettingsGroup(title: String?, content: @Composable ColumnScope.() -> Unit) {
+    if(title!=null) Text(title,color=Muted,fontSize=13.sp,modifier=Modifier.padding(start=8.dp,top=18.dp,bottom=8.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel),content=content)
+}
+@Composable
+internal fun GroupDivider() = HorizontalDivider(color=Line,thickness=.5.dp,modifier=Modifier.padding(start=50.dp))
+
+@Composable
+internal fun SettingRow(icon: String,title: String,subtitle: String,onClick: ()->Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(horizontal=16.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+        Glyph(icon,Modifier.size(20.dp),White.copy(alpha=.8f)); Column(Modifier.weight(1f)) { Text(title,fontSize=15.sp); Text(subtitle,color=Muted,fontSize=12.sp,lineHeight=16.sp) }; Glyph("chevron",Modifier.size(14.dp),Muted)
     }
 }
 
 @Composable
 internal fun ToggleRow(title: String,subtitle: String,value: Boolean,change: (Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(title,fontSize=14.sp); Text(subtitle,color=Muted,fontSize=11.sp) }; Switch(value,change,colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=White,uncheckedTrackColor=Panel,uncheckedBorderColor=Line)) }
+    val m=Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=11.dp)
+    if(LocalPhoneLook.current.liquidGlass) { Row(m,verticalAlignment=Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(title,fontSize=15.sp); Text(subtitle,color=Muted,fontSize=12.sp) }; GlassSwitch(value,title,change) }; return }
+    Row(m,verticalAlignment=Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(title,fontSize=15.sp); Text(subtitle,color=Muted,fontSize=12.sp) }; Switch(value,change,colors=SwitchDefaults.colors(checkedThumbColor=Ink,checkedTrackColor=White,uncheckedTrackColor=Panel,uncheckedBorderColor=Line)
+) }
 }
 @Composable
 internal fun ChatApproval(request: JSONObject, sending: Boolean, answer: (String, Map<String, String>) -> Unit) {
     var values by remember(request.optString("id")) { mutableStateOf<Map<String, String>>(emptyMap()) }
     val fields = request.optJSONArray("fields"); val actions = request.optJSONArray("actions")
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Panel).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(request.optString("title"), color = Warm); Text(request.optString("detail"), fontSize = 12.sp)
+    // Claude's permission prompt: who is asking, what, then the choices. Same decisions, same rules.
+    val asker = dev.ally.device.DeviceAlerts.chat(request)?.substringBefore(':')
+    val question = request.optString("kind") == "question"
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).border(.5.dp, Line, RoundedCornerShape(18.dp)).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(8.dp).background(asker?.let { providerColor(it) } ?: Warm, CircleShape))
+            Text("${asker?.let { dev.ally.device.ChatKey.label(it) } ?: "Ally"} ${if (question) "has a question" else "wants your OK"}", color = Muted, fontSize = 12.sp)
+        }
+        Text(request.optString("title"), fontFamily = Geist, fontSize = 16.sp, lineHeight = 22.sp)
+        request.optString("detail").takeIf { it.isNotBlank() }?.let { detail ->
+            androidx.compose.foundation.text.selection.SelectionContainer { Text(detail, fontFamily = Mono, fontSize = 12.sp, lineHeight = 17.sp, color = White.copy(alpha = .8f), maxLines = 12, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Ink).padding(12.dp)) }
+        }
         AttachmentView(AttachmentParser.list(request))
         for (i in 0 until (fields?.length() ?: 0)) { val field = fields!!.getJSONObject(i); val id = field.getString("id"); val options = field.optJSONArray("options")
             Text(field.optString("label"), fontSize = 12.sp)
@@ -566,10 +500,23 @@ internal fun ChatApproval(request: JSONObject, sending: Boolean, answer: (String
         }
         val complete = (0 until (fields?.length() ?: 0)).all { val f = fields!!.getJSONObject(it); !f.optBoolean("required") || !values[f.getString("id")].isNullOrBlank() }
         if(sending) Text("Sending your decision…",color=Muted,fontSize=12.sp)
-        for (i in 0 until (actions?.length() ?: 0)) { val action = actions!!.getJSONObject(i); Button(onClick = { answer(action.getString("value"), values) }, modifier = Modifier.heightIn(min=48.dp), enabled = !sending && (complete || action.optString("value") in setOf("decline", "cancel", "reject"))) { Text(action.optString("label")) } }
+        val refusals = setOf("decline", "cancel", "reject", "deny")
+        val choices = (0 until (actions?.length() ?: 0)).map { actions!!.getJSONObject(it) }
+        val stacked = choices.size > 2 || choices.any { it.optString("label").length > 14 }
+        @Composable fun Choices(slot: Modifier) {
+            // Refusal on the left, outlined; the approving choice filled white, like Claude's Deny / Allow.
+            choices.sortedBy { it.optString("value") !in refusals }.forEach { action ->
+                val refuse = action.optString("value") in refusals
+                val enabled = !sending && (complete || refuse)
+                if (refuse) OutlinedButton({ answer(action.getString("value"), values) }, slot.heightIn(min = 48.dp), enabled = enabled, shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Line)) { Text(action.optString("label"), color = White, fontSize = 14.sp, maxLines = 1) }
+                else Button({ answer(action.getString("value"), values) }, slot.heightIn(min = 48.dp), enabled = enabled, shape = RoundedCornerShape(50), colors = ButtonDefaults.buttonColors(containerColor = White, contentColor = Ink)) { Text(action.optString("label"), fontSize = 14.sp, maxLines = 1) }
+            }
+        }
+        if (stacked) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { Choices(Modifier.fillMaxWidth()) }
+        else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Choices(Modifier.weight(1f)) }
     }
 }
 
 @Composable
-private fun PhoneUnreadDot() { Box(Modifier.padding(horizontal=8.dp).size(6.dp).background(Color(0xFF60A5FA), CircleShape).semantics { contentDescription = "Unread reply" }) }
+internal fun PhoneUnreadDot() { Box(Modifier.padding(horizontal=8.dp).size(6.dp).background(Color(0xFF60A5FA), CircleShape).semantics { contentDescription = "Unread reply" }) }
 

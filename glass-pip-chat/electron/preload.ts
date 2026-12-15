@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { AgentProvider } from './agent/types';
 
 // Define the API that will be exposed to the renderer
@@ -13,6 +13,12 @@ const pipAPI = {
   resizeWindow: (width: number, height: number, mode?: 'collapsed' | 'expanded') => ipcRenderer.send('window:resize', { width, height, mode }),
   getWindowSize: () => ipcRenderer.invoke('window:get-size'),
   captureQueryScreen: () => ipcRenderer.invoke('context:query-screen'),
+  // Composer attachments: pick, describe dropped files, store pasted bytes
+  attachments: {
+    pick: (images?: boolean) => ipcRenderer.invoke('attachments:pick', !!images),
+    fromFile: (file: File) => { const p = webUtils.getPathForFile(file); return p ? ipcRenderer.invoke('attachments:describe', p) : Promise.reject(Error('No file path')); },
+    save: (name: string, bytes: Uint8Array) => ipcRenderer.invoke('attachments:save', name, bytes),
+  },
   onManualResize: (callback: (size: { width: number; height: number }) => void) => {
     const handler = (_: unknown, size: { width: number; height: number }) => callback(size);
     ipcRenderer.on('window:manual-resize', handler);
@@ -158,6 +164,8 @@ const pipAPI = {
 
   tutor: {
     study: (id: string, words: string) => ipcRenderer.invoke('tutor:study', id, words),
+    manimClips: (jobId: string): Promise<{ id: string; title: string; state: string; ready: boolean; duration?: number }[]> => ipcRenderer.invoke('tutor:manim-clips', jobId),
+    manimClip: (jobId: string, stepId: string): Promise<Uint8Array> => ipcRenderer.invoke('tutor:manim-clip', jobId, stepId),
     action: (id: string, action: import('./visualTutor/types').TutorAction) => ipcRenderer.invoke('tutor:action', id, action),
     show: (id: string, point?: { x: number; y: number }) => ipcRenderer.invoke('tutor:show', id, point),
     start: (chatId: string, displayId?: number, circleCaptureId?: string) => ipcRenderer.invoke('tutor:start', chatId, displayId, circleCaptureId),
@@ -168,6 +176,51 @@ const pipAPI = {
       const handler = (_: unknown, board: unknown) => callback(board);
       ipcRenderer.on('tutor:changed', handler);
       return () => ipcRenderer.removeListener('tutor:changed', handler);
+    },
+  },
+
+  // Chief of Staff: persona, memory, checks and settings (files under userData/chief)
+  look: {
+    publish: (look: unknown) => ipcRenderer.invoke('look:publish', look) as Promise<boolean>,
+    saved: () => ipcRenderer.invoke('look:saved') as Promise<unknown>,
+    save: (look: unknown) => ipcRenderer.invoke('look:save', look) as Promise<boolean>,
+    devices: () => ipcRenderer.invoke('devices:connected') as Promise<{ kind: 'phone' | 'watch' }[]>,
+    material: (m: 'acrylic' | 'mica') => ipcRenderer.invoke('look:material', m) as Promise<boolean>,
+  },
+  chief: {
+    state: () => ipcRenderer.invoke('chief:state'),
+    setSoul: (text: string) => ipcRenderer.invoke('chief:setSoul', text),
+    remember: (text: string) => ipcRenderer.invoke('chief:remember', text),
+    forget: (id: string) => ipcRenderer.invoke('chief:forget', id),
+    cancelCheck: (id: string) => ipcRenderer.invoke('chief:cancelCheck', id),
+    setSettings: (patch: Record<string, unknown>) => ipcRenderer.invoke('chief:setSettings', patch),
+    onJoinCall: (callback: (target: { chatId?: string }) => void) => {
+      const handler = (_: unknown, target: { chatId?: string }) => callback(target);
+      ipcRenderer.on('chief:join-call', handler);
+      return () => ipcRenderer.removeListener('chief:join-call', handler);
+    },
+  },
+
+  // Live calls (Gemini Live via the main process; one call across desktop, phone and watch)
+  call: {
+    start: () => ipcRenderer.invoke('call:start'),
+    end: () => ipcRenderer.invoke('call:end'),
+    audio: (pcm: Uint8Array) => ipcRenderer.send('call:audio', pcm),
+    image: (jpeg: Uint8Array) => ipcRenderer.send('call:image', jpeg),
+    onEvent: (callback: (event: { type: string; [key: string]: unknown }) => void) => {
+      const handler = (_: unknown, event: { type: string }) => callback(event);
+      ipcRenderer.on('call:event', handler);
+      return () => ipcRenderer.removeListener('call:event', handler);
+    },
+    onAudio: (callback: (pcm: Uint8Array) => void) => {
+      const handler = (_: unknown, pcm: Uint8Array) => callback(pcm);
+      ipcRenderer.on('call:audio', handler);
+      return () => ipcRenderer.removeListener('call:audio', handler);
+    },
+    onState: (callback: (state: { active: boolean; device?: 'phone' | 'watch' | 'desktop' }) => void) => {
+      const handler = (_: unknown, state: { active: boolean; device?: 'phone' | 'watch' | 'desktop' }) => callback(state);
+      ipcRenderer.on('call:state', handler);
+      return () => ipcRenderer.removeListener('call:state', handler);
     },
   },
 
@@ -185,6 +238,20 @@ const pipAPI = {
       autoSwitch: (on: boolean) => ipcRenderer.invoke('codex-accounts:autoSwitch', on),
       login: (id: string) => ipcRenderer.invoke('codex-accounts:login', id),
       cancelLogin: () => ipcRenderer.invoke('codex-accounts:cancelLogin'),
+    },
+    claudeAccounts: {
+      list: () => ipcRenderer.invoke('claude-accounts:list'),
+      add: (label: string) => ipcRenderer.invoke('claude-accounts:add', label),
+      select: (id: string) => ipcRenderer.invoke('claude-accounts:select', id),
+      remove: (id: string) => ipcRenderer.invoke('claude-accounts:remove', id),
+      check: (id: string) => ipcRenderer.invoke('claude-accounts:check', id),
+      autoSwitch: (on: boolean) => ipcRenderer.invoke('claude-accounts:autoSwitch', on),
+      login: (id: string) => ipcRenderer.invoke('claude-accounts:login', id),
+      onChanged: (cb: (snapshot: unknown) => void) => {
+        const handler = (_: unknown, snapshot: unknown) => cb(snapshot);
+        ipcRenderer.on('claude-accounts:changed', handler);
+        return () => ipcRenderer.removeListener('claude-accounts:changed', handler);
+      },
     },
     getConfig: () => ipcRenderer.invoke('agent:getConfig'),
     updateConfig: (patch: Record<string, unknown>) => ipcRenderer.invoke('agent:updateConfig', patch),
@@ -250,6 +317,8 @@ const pipAPI = {
   chatsMcp: {
     status: () => ipcRenderer.invoke('chatsMcp:status'),
     appStatus: () => ipcRenderer.invoke('chatsMcp:appStatus'),
+    cloudStatus: () => ipcRenderer.invoke('chatsMcp:cloudStatus'),
+    setCloudEnabled: (enabled: boolean) => ipcRenderer.invoke('chatsMcp:setCloudEnabled', enabled),
     addToApps: () => ipcRenderer.invoke('chatsMcp:addToApps'),
     removeFromApps: () => ipcRenderer.invoke('chatsMcp:removeFromApps'),
     search: (query: string) => ipcRenderer.invoke('chatsMcp:search', String(query).slice(0, 200)),

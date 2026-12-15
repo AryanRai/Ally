@@ -63,6 +63,16 @@ internal fun Glyph(name: String, modifier: Modifier = Modifier, color: Color = W
             "chevron" -> path(9f to 5f,16f to 12f,9f to 19f)
             "down" -> path(6f to 9f,12f to 15f,18f to 9f)
             "check" -> path(5f to 12f,10f to 17f,20f to 6f)
+            "plus" -> { line(12f,5f,12f,19f); line(5f,12f,19f,12f) }
+            "play" -> path(8f to 5f,19f to 12f,8f to 19f,8f to 5f)
+            "image" -> { drawRoundRect(color,Offset(3*u,4*u),androidx.compose.ui.geometry.Size(18*u,16*u),androidx.compose.ui.geometry.CornerRadius(3*u),style=Stroke(1.5f*u)); drawCircle(color,1.6f*u,Offset(9*u,9.5f*u)); path(3f to 17f,9f to 12f,14f to 16f,17f to 13f,21f to 17f) }
+            "file" -> { path(6f to 3f,14f to 3f,19f to 8f,19f to 21f,6f to 21f,6f to 3f); path(14f to 3f,14f to 8f,19f to 8f) }
+            "text" -> { line(5f,6f,19f,6f); line(5f,11f,19f,11f); line(5f,16f,13f,16f) }
+            "pulse" -> path(3f to 12f,8f to 12f,10f to 6f,14f to 18f,16f to 12f,21f to 12f)
+            "phone" -> { drawRoundRect(color,Offset(7*u,3*u),androidx.compose.ui.geometry.Size(10*u,18*u),androidx.compose.ui.geometry.CornerRadius(2.5f*u),style=Stroke(1.5f*u)); line(11f,18f,13f,18f) }
+            "laptop" -> { drawRoundRect(color,Offset(5*u,5*u),androidx.compose.ui.geometry.Size(14*u,10*u),androidx.compose.ui.geometry.CornerRadius(1.5f*u),style=Stroke(1.5f*u)); line(2f,19f,22f,19f) }
+            "auto" -> { drawCircle(color,8*u,Offset(12*u,12*u),style=Stroke(1.5f*u)); path(9f to 15f,12f to 8f,15f to 15f); line(10f,13f,14f,13f) }
+            "call" -> path(6f to 3f,9f to 3f,11f to 8f,8.5f to 10f,14f to 15.5f,16f to 13f,21f to 15f,21f to 18f,18f to 21f,10f to 19f,5f to 14f,3f to 6f,6f to 3f)
         }
     }
 }
@@ -85,7 +95,7 @@ internal fun PhoneActivityGlow(active: Boolean, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val radius = size.maxDimension * .75f
         val origin = Offset(size.width / 2, size.height)
-        drawCircle(Brush.radialGradient(listOf(look.palette.colors[1].copy(alpha=.16f*look.glow.strength), Color.Transparent), origin, radius), radius, origin)
+        drawCircle(Brush.radialGradient(listOf(look.colors[1].copy(alpha=.16f*look.glow.strength), Color.Transparent), origin, radius), radius, origin)
     }
 }
 /** Quiet flow strokes echo Ally's FlowField without compromising reading contrast. */

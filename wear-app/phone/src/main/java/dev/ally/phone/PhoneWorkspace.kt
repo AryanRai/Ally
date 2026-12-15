@@ -47,14 +47,18 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { target.refreshSelected() }
         viewModelScope.launch { refreshRunning() }
     }
-    fun newChat() {
+    /** A new chat on [provider]; the engine is set before anything loads, so the choice can't be lost to a slow list. */
+    fun newChat(provider: String = state.value.provider) {
         if (state.value.recording || state.value.transcribing) return
-        if(state.value.selected?.id?.let(dev.ally.phone.codex.PhoneCodex::owns)==true) {select(dev.ally.phone.codex.PhoneCodex.create(getApplication()));return}
+        current.useProvider(provider)
+        // Only Codex runs on the phone: when this phone is chosen (or Auto with the PC offline), or from a phone-owned Codex chat.
+        val phoneCodex = provider == "codex" && (state.value.selected?.id?.let(dev.ally.phone.codex.PhoneCodex::owns) == true || dev.ally.phone.codex.PhoneEngine.runsOnPhone(getApplication()))
+        if (phoneCodex) { select(dev.ally.phone.codex.PhoneCodex.create(getApplication())); return }
         val source = current
         viewModelScope.launch {
             try {
                 val request = prefs.getString("phoneCreateRequest", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("phoneCreateRequest", it).commit() }
-                val r = source.request("/v1/chats", JSONObject().put("provider", source.state.value.provider).put("requestId", request))
+                val r = source.request("/v1/chats", JSONObject().put("provider", provider).put("requestId", request))
                 prefs.edit().remove("phoneCreateRequest").apply()
                 select(r.getJSONObject("chat").getString("id"))
             } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; source.voiceError(e.message ?: "Could not create chat") }
@@ -69,6 +73,9 @@ class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun inputMode(value: String) = current.inputMode(value)
     fun queueChange(change: JSONObject) = current.queueChange(change)
     fun catalog(provider: String = state.value.provider, more: Boolean = false) = current.catalog(provider, more)
+    fun useProvider(provider: String) = current.useProvider(provider)
+    val recents = kotlinx.coroutines.flow.MutableStateFlow<List<PhoneChat>>(emptyList())
+    fun loadRecents() { viewModelScope.launch { try { recents.value = current.recentChats() } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e } } }
     suspend fun refreshSelected() = current.refreshSelected()
     suspend fun refreshUnread() = current.refreshUnread()
     suspend fun viewed(receipt: dev.ally.device.ChatReadReceipt) = current.viewed(receipt)

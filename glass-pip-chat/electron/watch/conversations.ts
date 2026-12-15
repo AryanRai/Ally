@@ -1,3 +1,4 @@
+import { isCodexApiChat } from '../agent/codexApi.js';
 import { codexAccounts } from '../agent/codexAccounts.js';
 import { hiddenConversation, resolveCodexDiscovery } from '../agent/codexDiscovery.js';
 import { unreadState } from '../agent/unread.js';
@@ -5,27 +6,35 @@ import fs from 'node:fs';
 import { chatUserText, chatTitle } from '../agent/chatTitle.js';
 import { randomUUID } from 'node:crypto';
 import type { AgentHistoryMessage, AgentProvider, AgentSessionSnapshot, AgentSessionSummary, AgentUsage } from '../agent/types.js';
+import { parseChatKey } from '../agent/providers.js';
 import { type WatchReply } from './protocol.js';
 import { describeActivityInput, type ActivityState } from './activity.js';
 import { historyActivityTimeline, presentActivityTimeline, type ActivityEntry } from './activityTimeline.js';
 import { browserActivity } from '../agent/browserActivity.js';
+import { foldPlan, type AgentPlan } from '../agent/agentPlan.js';
 import type { DeviceAttachment, DeviceMedia } from './media.js';
 import { deviceHistoryReply, deviceUserText } from './presentation.js';
 
-export interface WatchMessage extends WatchReply { id: string; role: 'user' | 'assistant'; timestamp: number; steps?: ActivityState['steps']; usage?: AgentUsage; attachments?: DeviceAttachment[]; commentary?: string[]; timeline?: ActivityEntry[]; durationMs?: number }
+export interface WatchMessage extends WatchReply { id: string; role: 'user' | 'assistant'; timestamp: number; steps?: ActivityState['steps']; usage?: AgentUsage; attachments?: DeviceAttachment[]; commentary?: string[]; timeline?: ActivityEntry[]; plan?: AgentPlan; durationMs?: number }
 export interface WatchChat { codexAccountId?: string; id: string; provider: AgentProvider; title: string; cwd: string; sessionId?: string; createdAt?: number; updatedAt: number; messages: WatchMessage[] }
 interface Dependencies {
   list: (provider: AgentProvider, limit: number) => Promise<AgentSessionSummary[]>;
   load: (provider: AgentProvider, id: string) => Promise<AgentSessionSnapshot>;
 }
-export const chatSummary = ({ messages: _messages, ...chat }: WatchChat) => ({ ...chat, unread: unreadState(chat.provider, chat.sessionId ?? chat.id).unread });
+export const chatSummary = ({ messages: _messages, ...chat }: WatchChat) => ({ ...chat, unread: unreadState(chat.provider, chat.sessionId ?? chat.id).unread,
+  // Devices label Vercel API chats "Codex · API".
+  ...(chat.provider === 'codex' && isCodexApiChat(chat.sessionId) ? { api: true } : {}) });
 const userText = chatUserText;
+
+/** The same todo list the desktop PlanCard shows for this reply, when the agent kept one. */
+const planOf = (m: AgentHistoryMessage) => { const plan = m.role === 'assistant' ? foldPlan(m.segments?.flatMap(s => s.toolExecution ? [s.toolExecution] : []) ?? []) : null; return plan ? { plan } : {}; };
 
 export function watchHistory(messages: AgentHistoryMessage[], media?: DeviceMedia): WatchMessage[] {
   return messages.map((m, index) => ({
     id: `history-${index}`, role: m.role, timestamp: m.timestamp,
     ...(m.role === 'user' ? { text: deviceUserText(userText(m.content)), components: [] } : deviceHistoryReply(m)),
     usage: m.usage, timeline: historyActivityTimeline(m), durationMs: m.usage?.durationMs,
+    ...planOf(m),
     ...(media ? { attachments: [...media.dataUrls(m.images, 'Attached image'),
       ...(m.role === 'assistant' ? media.markdown(m.content) : []),
       // One sequence per message, so several tool screenshots are numbered 1, 2, 3 rather than all "1".
@@ -42,6 +51,11 @@ export function watchHistory(messages: AgentHistoryMessage[], media?: DeviceMedi
 /** Stable watch identities link to native sessions; reads never acquire a writer. */
 export class WatchConversations {
   private chats: WatchChat[] = [];
+  private aliases = new Map<string, string>();
+  // Native revision each chat's messages were last rebuilt from. Devices poll
+  // history; an unchanged transcript must not be rebuilt or rewritten to disk.
+  private rebuiltFrom = new Map<string, string>();
+  private saveTimer: NodeJS.Timeout | undefined;
   constructor(private file: string, private deps: Dependencies, legacy: Partial<Record<AgentProvider, string>>, cwd: string, private media?: DeviceMedia) {
     try { this.chats = JSON.parse(fs.readFileSync(file, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Watch chat history could not be read'); }
@@ -60,7 +74,16 @@ export class WatchConversations {
       try { await repair(chat.sessionId, chat.title); } catch { /* Retry next launch; history remains available. */ }
     }
   }
-  save() { fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.chats)); fs.renameSync(this.file + '.tmp', this.file); }
+  save() {
+    if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = undefined; }
+    fs.writeFileSync(this.file + '.tmp', JSON.stringify(this.chats)); fs.renameSync(this.file + '.tmp', this.file);
+  }
+  /** Coalesce rewrites of the (large) store when only derived history changed. */
+  private saveSoon() {
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(() => { this.saveTimer = undefined; try { this.save(); } catch { /* Retried on the next change. */ } }, 3000);
+    this.saveTimer.unref?.();
+  }
   create(provider: AgentProvider, cwd: string, id: string = randomUUID()): WatchChat {
     const existing = this.chats.find(c => c.id === id);
     if (existing) return existing;
@@ -70,13 +93,18 @@ export class WatchConversations {
   async get(id: string): Promise<WatchChat> {
     const existing = this.chats.find(c => c.id === id);
     if (existing) return existing;
-    const match = /^(codex|claude):([\w-]+)$/.exec(id);
-    if (!match) throw new Error('Chat not found. Choose it again from Chats.');
-    const provider = match[1] as AgentProvider;
-    const snapshot = await this.deps.load(provider, match[2]);
-    const sessionId = snapshot.sessionId ?? match[2];
+    // The queue dispatcher resolves keys every 1.5 s; a key that maps to a
+    // linked chat must not reload (and re-thumbnail) the whole history each time.
+    const aliased = this.aliases.get(id);
+    const known = aliased && this.chats.find(c => c.id === aliased);
+    if (known) return known;
+    const parsed = parseChatKey(id);
+    if (!parsed) throw new Error('Chat not found. Choose it again from Chats.');
+    const provider = parsed.provider;
+    const snapshot = await this.deps.load(provider, parsed.id);
+    const sessionId = snapshot.sessionId ?? parsed.id;
     const linked = this.chats.find(c => c.provider === provider && c.sessionId === sessionId);
-    if (linked) return linked;
+    if (linked) { this.aliases.set(id, linked.id); return linked; }
     const messages = watchHistory(snapshot.messages, this.media);
     const chat: WatchChat = { id, provider, sessionId, codexAccountId: snapshot.codexAccountId, cwd: snapshot.cwd ?? '', title: chatTitle(snapshot.title || messages.find(m => m.role === 'user')?.text || `${provider} chat`), createdAt: snapshot.createdAt ?? messages.find(m => m.timestamp > 0)?.timestamp ?? 0, updatedAt: messages.at(-1)?.timestamp || 0, messages };
     this.chats.push(chat); this.save(); return chat;
@@ -99,9 +127,15 @@ export class WatchConversations {
   async history(chat: WatchChat): Promise<WatchMessage[]> {
     if (chat.sessionId) {
       const snapshot = await this.loadLinkedSession(chat);
+      const identity = [chat.sessionId, chat.cwd, chat.title].join('\n');
       chat.sessionId = snapshot.sessionId ?? chat.sessionId;
       chat.cwd = snapshot.cwd ?? chat.cwd;
       chat.title = snapshot.title ?? chat.title;
+      const source = snapshot.revision && `${chat.sessionId}|${snapshot.revision}`;
+      if (source && this.rebuiltFrom.get(chat.id) === source) {
+        if (identity !== [chat.sessionId, chat.cwd, chat.title].join('\n')) this.save();
+        return chat.messages;
+      }
       const rebuilt = watchHistory(snapshot.messages, this.media);
       // Native history may omit uploaded file metadata; preserve it on the matching user message.
       const remaining = chat.messages.filter(m => m.role === 'user');
@@ -117,7 +151,8 @@ export class WatchConversations {
         if (saved && message.durationMs == null) message.durationMs = saved.durationMs;
       }
       chat.messages = rebuilt;
-      this.save();
+      if (source) this.rebuiltFrom.set(chat.id, source); else this.rebuiltFrom.delete(chat.id);
+      this.saveSoon();
     }
     return chat.messages;
   }
@@ -154,7 +189,7 @@ export class WatchConversations {
     }
     const linked = new Set(this.chats.filter(c => c.provider === provider).map(c => c.sessionId).filter((id): id is string => !!id));
     const savedIds = new Set(this.chats.filter(c => c.provider === provider).map(c => c.id));
-    const all = [...this.chats.filter(c => c.provider === provider && !hiddenConversation(c.provider, c.sessionId ?? c.id)).map(chatSummary), ...external.filter(s => !hiddenConversation(provider, s.id) && !savedIds.has(`${provider}:${s.id}`) && !linked.has(s.id) && !(s.originalSessionId && linked.has(s.originalSessionId))).map(s => ({ id: `${provider}:${s.id}`, provider, sessionId: s.id, title: userText(s.title), cwd: s.cwd ?? '', createdAt: s.createdAt ?? 0, updatedAt: s.updatedAt, unread: unreadState(provider, s.id).unread }))].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+    const all = [...this.chats.filter(c => c.provider === provider && !hiddenConversation(c.provider, c.sessionId ?? c.id)).map(chatSummary), ...external.filter(s => !hiddenConversation(provider, s.id) && !savedIds.has(`${provider}:${s.id}`) && !linked.has(s.id) && !(s.originalSessionId && linked.has(s.originalSessionId))).map(s => ({ id: `${provider}:${s.id}`, provider, sessionId: s.id, title: userText(s.title), cwd: s.cwd ?? '', createdAt: s.createdAt ?? 0, updatedAt: s.updatedAt, unread: unreadState(provider, s.id).unread, ...(s.api ? { api: true } : {}) }))].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     return { chats: all.slice(offset, offset + 30), nextOffset: all.length > offset + 30 ? offset + 30 : null };
   }
   routingPreview(id: string): string {
@@ -168,7 +203,7 @@ export class WatchConversations {
       if (hiddenConversation(session.provider, session.id)) continue;
       const linked = this.chats.find(c => c.provider === session.provider && (c.sessionId === session.id || (!!session.originalSessionId && c.sessionId === session.originalSessionId)));
       const row = linked ? { ...chatSummary(linked), title: chatTitle(session.title), cwd: session.cwd ?? linked.cwd, updatedAt: session.updatedAt }
-        : { id: `${session.provider}:${session.id}`, provider: session.provider, sessionId: session.id, title: chatTitle(session.title), cwd: session.cwd ?? '', createdAt: session.createdAt ?? 0, updatedAt: session.updatedAt, unread: unreadState(session.provider, session.id).unread };
+        : { id: `${session.provider}:${session.id}`, provider: session.provider, sessionId: session.id, title: chatTitle(session.title), cwd: session.cwd ?? '', createdAt: session.createdAt ?? 0, updatedAt: session.updatedAt, unread: unreadState(session.provider, session.id).unread, ...(session.api ? { api: true } : {}) };
       rows.set(row.id, row);
     }
     for (const id of activeChatIds) {
@@ -179,7 +214,7 @@ export class WatchConversations {
   }
   link(chat: WatchChat, sessionId: string) { chat.sessionId = sessionId; this.save(); }
   record(chat: WatchChat, transcript: string, reply: WatchReply, activity: ActivityState, turnId: string, uploads: DeviceAttachment[] = [], startedAt = Date.now()) {
-    chat.messages.push({ id: `${turnId}-user`, role: 'user', text: transcript, attachments: uploads, components: [], timestamp: startedAt }, { id: `${turnId}-assistant`, role: 'assistant', ...reply, attachments: [...activity.steps.flatMap(s => s.attachments ?? []), ...this.media?.markdown(reply.text) ?? []].slice(0, 12), steps: activity.steps, timeline: presentActivityTimeline(activity.timeline), commentary: presentActivityTimeline(activity.timeline).flatMap(row => row.type === 'update' ? [row.text] : []), durationMs: activity.durationMs, usage: activity.usage, timestamp: Date.now() });
+    chat.messages.push({ id: `${turnId}-user`, role: 'user', text: transcript, attachments: uploads, components: [], timestamp: startedAt }, { id: `${turnId}-assistant`, role: 'assistant', ...reply, attachments: [...activity.steps.flatMap(s => s.attachments ?? []), ...this.media?.markdown(reply.text) ?? []].slice(0, 12), steps: activity.steps, timeline: presentActivityTimeline(activity.timeline), commentary: presentActivityTimeline(activity.timeline).flatMap(row => row.type === 'update' ? [row.text] : []), ...(activity.plan ? { plan: activity.plan } : {}), durationMs: activity.durationMs, usage: activity.usage, timestamp: Date.now() });
     if (chat.title === 'New watch chat') chat.title = transcript.slice(0, 80);
     chat.updatedAt = Date.now(); this.save();
   }

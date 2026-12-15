@@ -8,7 +8,7 @@ vi.mock('node:fs', async importOriginal => {
   return { ...actual, createReadStream: vi.fn(actual.createReadStream) };
 });
 import { createReadStream } from 'node:fs';
-vi.mock('./thumbs.js', () => ({ thumbnails: (images?: string[]) => images?.length ? images : undefined }));
+vi.mock('./thumbs.js', async () => { const { localImageDataUrl } = await vi.importActual<typeof import('./imageFile.js')>('./imageFile.js'); return { thumbnails: (images?: string[]) => images?.length ? images : undefined, localImageThumbnail: localImageDataUrl }; });
 import { CodexLocalHistory } from './codexLocalHistory';
 const roots: string[] = [];
 afterEach(async () => { for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true }); vi.mocked(createReadStream).mockClear(); });

@@ -37,7 +37,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPhoneOrb(look:
         val r = size.minDimension * (if(listening) .36f + level * .12f else if(speaking) .36f + level * .12f + .025f * sin(rotation * Math.PI / 90).toFloat() else .47f)
         val angle = rotation * Math.PI / 180
         val drift = Offset((cos(angle) * r * .2).toFloat(), (sin(angle) * r * .18).toFloat())
-        val colors = look.palette.colors
+        val colors = look.colors
         val (warm, pink, gold) = colors
         when (look.style) {
             OrbStyle.ENERGY -> {

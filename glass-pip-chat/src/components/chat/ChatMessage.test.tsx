@@ -65,7 +65,7 @@ describe('full chat interruption status', () => {
     expect(nextEdit).toHaveBeenCalledWith('saved', 'Unsent edit');
     message.metadata = { context: 'New clipboard context' };
     rerender(<ChatMessage {...actions} message={message} />);
-    expect(screen.getByText('+ clipboard · New clipboard context')).toBeInTheDocument();
+    expect(screen.getByText('Clipboard · New clipboard context')).toBeInTheDocument();
   });
 
   it('shows a historical interruption separately and never as the current chat status', () => {
@@ -90,4 +90,20 @@ describe('full chat interruption status', () => {
     expect(screen.getByText('Stopped the old server; now building.')).toBeInTheDocument();
     expect(screen.queryByText('This earlier reply was interrupted.')).not.toBeInTheDocument();
   });
+});
+
+it('pins the agent task list outside the collapsed activity for Claude Task tools and Antigravity steps', () => {
+  const claude = [
+    { type: 'tool' as const, toolExecution: { id: 'c1', name: 'TaskCreate', parameters: { subject: 'Probe CLI' }, result: 'Task #4 created successfully: Probe CLI', status: 'success' as const, startTime: 1 } },
+    { type: 'tool' as const, toolExecution: { id: 'c2', name: 'TaskUpdate', parameters: { taskId: '4', status: 'completed' }, status: 'success' as const, startTime: 2 } },
+    { type: 'text' as const, phase: 'final_answer' as const, content: 'Done' },
+  ];
+  const { unmount } = render(<AgentReply text="Done" segments={claude} />);
+  const card = screen.getByTestId('agent-plan');
+  expect(card.closest('details')).toBeNull();
+  expect(card).toHaveTextContent('Plan complete');
+  expect(card).toHaveTextContent('Probe CLI');
+  unmount();
+  render(<AgentReply text="" streaming segments={[{ type: 'tool' as const, toolExecution: { id: 'a1', name: 'update_steps', parameters: { steps: '[{"status":"done","title":"A"},{"status":"in_progress","title":"B"}]' }, status: 'success' as const, startTime: 1 } }]} />);
+  expect(screen.getByTestId('agent-plan')).toHaveTextContent('1 of 2');
 });

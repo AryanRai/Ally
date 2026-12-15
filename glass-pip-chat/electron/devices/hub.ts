@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { InteractionBroker } from './interactions.js';
+import type { AgentProvider } from '../agent/types.js';
+import { CHAT_KEY_RE } from '../agent/providers.js';
 
 export type DeviceKind = 'watch' | 'phone';
-export interface DeviceCard { id: string; title: string; body: string; sessionId?: string; at?: string; chatId?: string; provider?: 'codex' | 'claude'; kind?: 'response' | 'attention' | 'note'; createdAt?: number }
+export interface DeviceCard { id: string; title: string; body: string; sessionId?: string; at?: string; chatId?: string; provider?: AgentProvider; kind?: 'response' | 'attention' | 'note'; createdAt?: number }
 export interface DeviceCommand { id: string; action: string; title: string; body: string; chatId?: string; url?: string; seconds?: number; packageName?: string; hour?: number; minute?: number; expiresAt: number }
 interface Device { kind: DeviceKind; send: (message: unknown) => void; controller: AbortController; capabilities: string[] }
 interface Call { deviceId: string; timer: ReturnType<typeof setTimeout>; resolve: (value: Record<string, unknown>) => void; reject: (error: Error) => void; cleanup: () => void }
@@ -101,7 +103,7 @@ export class DeviceHub {
     if (this.pending.size >= 8) return Promise.resolve({ ok: false, message: 'Too many pending device requests.' });
     const [deviceId, device] = candidates[0];
     const command: DeviceCommand = { id: randomUUID(), action, title: String(args.title || 'Ally request').slice(0, 80), body: String(args.body || '').slice(0, 1200), expiresAt: this.now() + 120_000 };
-    if (typeof args.chatId === 'string' && /^(codex|claude):[\w-]{8,100}$/.test(args.chatId)) command.chatId = args.chatId;
+    if (typeof args.chatId === 'string' && CHAT_KEY_RE.test(args.chatId)) command.chatId = args.chatId;
     if (action === 'phone_open_url') {
       try { const url = new URL(String(args.url)); if (url.protocol !== 'https:' || url.username || url.password || url.href.length > 2000) throw new Error(); command.url = url.href; }
       catch { return Promise.resolve({ ok: false, message: 'Provide a valid HTTPS URL without credentials.' }); }
@@ -121,7 +123,7 @@ export class DeviceHub {
       command.seconds = Number(args.seconds);
     }
     return new Promise(resolve => {
-      const timer = setTimeout(() => this.finish(command.id, false, 'No device approval before expiry; action not confirmed.'), 120_000);
+      const timer = setTimeout(() => this.finish(command.id, false, this.pending.get(command.id)?.approved ? 'Approved on the device, but it did not report running the action before expiry.' : 'No device approval before expiry; action not confirmed.'), 120_000);
       const abort = () => this.finish(command.id, false, 'Request cancelled.');
       const approvalController = new AbortController();
       this.pending.set(command.id, { deviceId, timer, expiresAt: command.expiresAt, approved: false, resolve, cleanup: () => { signal?.removeEventListener('abort', abort); approvalController.abort(); } });

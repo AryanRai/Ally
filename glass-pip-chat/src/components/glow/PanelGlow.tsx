@@ -1,6 +1,7 @@
 
 import * as React from "react"
 
+import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity"
 import type { LiveOrbPaletteColors } from "./livePalette"
 import type { PanelGlowStyle } from "./styles"
 import {
@@ -170,7 +171,7 @@ export function AnimatedPanelGlowWeb({
           buildConicGradient(angleRef.current, resolved.borderStops, 1))
       }
       // Idle, hidden and settled reduced-motion glows consume no animation frames.
-      if (!document.hidden && renderStrength > 0 && (t < 1 || (target && !mq.matches))) {
+      if (!document.hidden && !isTutorActive() && renderStrength > 0 && (t < 1 || (target && !mq.matches))) {
         rafRef.current = requestAnimationFrame(tick)
       }
     }
@@ -181,11 +182,14 @@ export function AnimatedPanelGlowWeb({
     }
     mq.addEventListener("change", wake)
     document.addEventListener("visibilitychange", wake)
+    // A fullscreen tutor board hides the window without document.hidden; pause the same way.
+    const offTutor = onTutorActivity(wake)
     wake()
     return () => {
       cancelAnimationFrame(rafRef.current)
       mq.removeEventListener("change", wake)
       document.removeEventListener("visibilitychange", wake)
+      offTutor()
     }
   }, [active, preview, resolved, renderStrength, inward])
 

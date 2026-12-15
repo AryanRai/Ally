@@ -54,6 +54,61 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
     private var firstText: String? = null
     private var hasLiveReply = false
     private var expanding = false
+    // Bottom-edge aura (Gemini-style): a soft wash of the halo colours rising from the screen edge,
+    // breathing with the microphone level. Drawn by this view, under the panel, ignoring insets.
+    private var auraIn = 0f
+    private var auraLevel = 0f
+    private val replyGrowth = TextGrowth()
+    private var auraColors = intArrayOf(Color.rgb(99,140,255), Color.rgb(178,150,255), Color.rgb(110,220,240))
+    private val auraPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val auraOrigin = SystemClock.uptimeMillis()
+    private val auraShader = if(Build.VERSION.SDK_INT>=33) RuntimeShader(AURA) else null
+    private var auraAnim: ValueAnimator? = null
+    /** Direct Chief of Staff call (phone): replaces the chat panel while the power-button overlay is in Chief mode. */
+    val chiefPanel: ChiefPanel? = if(round) null else ChiefPanel(context)
+    val chiefLiveDock: ChiefLiveDock? = if (round) null else ChiefLiveDock(context)
+    private val squeeze = ScreenSqueeze(context)
+    /** Frosts the Chief card with a blur of the frame the overlay opened over. Does not take [shot]. */
+    fun backdrop(shot: Bitmap?) { chiefPanel?.backdrop(shot?.let { FrostedBackdrop.from(it) }) }
+    /** Takes ownership of the OS's pre-overlay frame for the local animation. */
+    fun squeeze(shot: Bitmap) {
+        if (round || !motion) {
+            shot.recycle()
+        } else {
+            squeeze.colors = allyPalette(haloAppearance()?.colors)
+            squeeze.play(shot)
+        }
+    }
+
+    private val windowPos = IntArray(2)
+    /** The squeeze ignores this sheet's insets and padding: it must sit 1:1 over the whole window to match the real screen. */
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        if(round) return
+        val root=rootView ?: return
+        getLocationInWindow(windowPos)
+        // Match the full decor before laying out the animation. The normal sheet's
+        // measurement leaves room for system bars, gutters and the keyboard.
+        squeeze.measure(MeasureSpec.makeMeasureSpec(root.width, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(root.height, MeasureSpec.EXACTLY))
+        squeeze.layout(-windowPos[0], -windowPos[1], root.width-windowPos[0], root.height-windowPos[1])
+    }
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if(round) return
+        clipChildren=false; clipToPadding=false
+        var p=parent
+        while(p is ViewGroup) { p.clipChildren=false; p.clipToPadding=false; p=p.parent }
+    }
+    var chiefMode = false; private set
+    private var voiceDockVisible = false
+    private var morphed = false
+    private val front: ViewGroup get() = when {
+        voiceDockVisible -> chiefLiveDock ?: panel
+        chiefMode -> chiefPanel ?: panel
+        else -> panel
+    }
+    private val liquidGlass get() = !round && DeviceLink.prefs(context).getBoolean("phone.look.glass", false)
     private fun dp(v: Int) = (v*resources.displayMetrics.density).roundToInt()
     private fun label(text: String, size: Float, color: Int = Color.rgb(242,242,245)) = TextView(context).apply {
         this.text = text; textSize = size; setTextColor(color); gravity = Gravity.CENTER_VERTICAL
@@ -65,11 +120,15 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
     }
     init {
         setBackgroundColor(Color.TRANSPARENT); setOnClickListener { dismiss() }; isFocusableInTouchMode = true
+        setWillNotDraw(round)
         panel.orientation = LinearLayout.VERTICAL; panel.setPadding(dp(16), dp(8), dp(12), dp(12))
         panel.background = background(Color.TRANSPARENT, 28, Color.argb(35,255,255,255))
         panel.isClickable = true
         if(motion) panel.layoutTransition = LayoutTransition().apply { setDuration(210); setAnimateParentHierarchy(false) }
+        if(!round) addView(squeeze, LayoutParams(-1,-1))
         addView(panel, LayoutParams(-1,-2,Gravity.BOTTOM))
+        chiefPanel?.let { it.visibility=GONE; addView(it, LayoutParams(-1,-2,Gravity.BOTTOM)) }
+        chiefLiveDock?.let { it.visibility=GONE; addView(it, LayoutParams(-2,-2,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin=dp(14) }) }
         val handle = FrameLayout(context).apply { contentDescription = "Swipe up to expand Ally"; setOnClickListener { open() } }
         handle.addView(View(context).apply { background = background(Color.argb(75,255,255,255),2) },LayoutParams(dp(25),dp(3),Gravity.CENTER))
         panel.addView(handle,LinearLayout.LayoutParams(-1,dp(17)))
@@ -104,9 +163,9 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
         }
         var x=0f; var y=0f
         orb.setOnTouchListener { _,e -> when(e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { interacted=true; x=e.rawX; y=e.rawY; hold.down(); orb.pressed(true); true }
+            MotionEvent.ACTION_DOWN -> { interacted=true; x=e.rawX; y=e.rawY; orb.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); hold.down(); orb.pressed(true); true }
             MotionEvent.ACTION_MOVE -> { if(abs(e.rawX-x)>dp(64)||abs(e.rawY-y)>dp(64)) { hold.abort(); orb.pressed(false) }; true }
-            MotionEvent.ACTION_UP -> { hold.up(); orb.pressed(false); true }
+            MotionEvent.ACTION_UP -> { if(Build.VERSION.SDK_INT>=30) orb.performHapticFeedback(HapticFeedbackConstants.CONFIRM); hold.up(); orb.pressed(false); true }
             MotionEvent.ACTION_CANCEL -> { hold.abort(); orb.pressed(false); true }
             else -> false
         } }
@@ -211,10 +270,69 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
     fun reveal() {
+        if (!round) {
+            // Keep the transition above the dock only while opening Live.
+            front.bringToFront()
+        }
+        squeeze.shownAt = SystemClock.uptimeMillis()
         expanding=false; activityExpanded=false; interacted=false; firstText=null; hasLiveReply=false; replyScroll.visibility=GONE; modes.visibility=GONE
-        panel.animate().cancel(); panel.alpha=if(motion) 0f else 1f; panel.translationY=if(motion) dp(30).toFloat() else 0f
-        panel.animate().alpha(1f).translationY(0f).setDuration(if(motion) 310 else 0).setInterpolator(PathInterpolator(.2f,.8f,.2f,1f)).start()
-        orb.active=motion; orb.invalidate()
+        if (chiefMode) {
+            auraAnim?.cancel()
+            auraIn = 0f
+            val dock = front
+            val animate = motion
+            dock.animate().cancel()
+            dock.scaleX = 1f
+            dock.scaleY = 1f
+            dock.alpha = if (animate) 0f else 1f
+            dock.translationY = if (animate) dp(22).toFloat() else 0f
+            if (animate) dock.animate().alpha(1f).translationY(0f).setDuration(240L)
+                .setInterpolator(PathInterpolator(.16f, 1f, .3f, 1f)).start()
+            if (dock === chiefPanel) chiefPanel.appear()
+            invalidate()
+            return
+        }
+        val animate=motion
+        val panel=front
+        panel.animate().cancel(); panel.alpha=if(animate) 0f else 1f; panel.translationY=if(animate) dp(56).toFloat() else 0f
+        panel.scaleX=if(animate) .94f else 1f; panel.scaleY=panel.scaleX; panel.pivotY=panel.height.toFloat().coerceAtLeast(1f)
+        // Emphasized decelerate: quick lift, long settle (the Gemini / Material 3 entrance).
+        panel.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f).setDuration(if(animate) 480 else 0).setInterpolator(PathInterpolator(.05f,.7f,.1f,1f)).start()
+        // Contents follow a beat behind, one row at a time.
+        for(i in 0 until panel.childCount) panel.getChildAt(i).apply {
+            animate().cancel()
+            if(animate) { alpha=0f; translationY=dp(10).toFloat(); animate().alpha(1f).translationY(0f).setStartDelay(90L+i*28L).setDuration(300).setInterpolator(PathInterpolator(.2f,.8f,.2f,1f)).start() }
+            else { alpha=1f; translationY=0f }
+        }
+        auraAnim?.cancel(); auraIn=if(animate) 0f else 1f
+        if(animate && !round) auraAnim=ValueAnimator.ofFloat(0f,1f).apply { duration=650; interpolator=PathInterpolator(.2f,.8f,.2f,1f); addUpdateListener { auraIn=it.animatedValue as Float; invalidate() }; start() }
+        glass(lastGlass)
+        orb.active=motion; orb.invalidate(); invalidate()
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if(round || chiefMode || auraIn<=0f) return
+        val w=width.toFloat(); val h=height.toFloat(); val band=dp(340).toFloat()
+        val target=(lastSnapshot?.let { if(it.recording || it.speaking) sqrt(it.level.coerceIn(0f,1f))*1.8f else if(it.working && replyGrowth.writing()) .3f else 0f } ?: 0f).coerceAtMost(1f)
+        auraLevel+=(target-auraLevel)*(if(target>auraLevel) .35f else .08f)
+        // A scrim so the panel reads over any app, then the coloured edge light.
+        auraPaint.shader=LinearGradient(0f,h-band*1.25f,0f,h,intArrayOf(Color.TRANSPARENT,Color.argb((205*auraIn).toInt(),0,0,0)),null,Shader.TileMode.CLAMP)
+        canvas.drawRect(0f,h-band*1.25f,w,h,auraPaint)
+        val t=if(motion) (SystemClock.uptimeMillis()-auraOrigin)/1000f else 1.2f
+        val shader=auraShader
+        if(shader!=null && Build.VERSION.SDK_INT>=33) {
+            shader.setFloatUniform("size",w,band); shader.setFloatUniform("time",t); shader.setFloatUniform("level",auraLevel); shader.setFloatUniform("reveal",auraIn)
+            auraColors.forEachIndexed { i,c -> shader.setColorUniform("c$i",c) }
+            auraPaint.shader=shader; canvas.save(); canvas.translate(0f,h-band); canvas.drawRect(0f,0f,w,band,auraPaint); canvas.restore()
+        } else {
+            auraColors.forEachIndexed { i,c ->
+                val cx=w*(.2f+.3f*i)+sin(t*.6f+i*2f)*w*.08f; val r=band*(.55f+auraLevel*.35f)*auraIn
+                auraPaint.shader=RadialGradient(cx,h,r.coerceAtLeast(1f),intArrayOf(Color.argb((150*auraIn).toInt(),Color.red(c),Color.green(c),Color.blue(c)),Color.TRANSPARENT),null,Shader.TileMode.CLAMP)
+                canvas.drawCircle(cx,h,r.coerceAtLeast(1f),auraPaint)
+            }
+        }
+        auraPaint.shader=null
+        if(motion && isAttachedToWindow && windowVisibility==VISIBLE) postInvalidateOnAnimation()
     }
     fun followChat() { activityExpanded=false; interacted=true; firstText=null; hasLiveReply=false }
     fun openMonitor() { activityExpanded=true; lastSnapshot?.let { render(it,lastActivity) } }
@@ -222,6 +340,7 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
         // The assistant window has its own lifecycle, separate from MainActivity.
         // Only microphone capture holds the display; release/cancel restores AOD.
         keepScreenOn = s.recording
+        replyGrowth.update(if(s.working) s.text else "")
         approvals.visibility=if(!round && DeviceLink.inbox.value.any { DeviceAlerts.blocking(it) }) VISIBLE else GONE
         lastSnapshot=s; lastActivity=agents
         activityToggle.text="${agents.summary} ${if(activityExpanded) "▴" else "▾"}"
@@ -271,7 +390,7 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
         routeScroll.visibility=if(s.choices.isEmpty() || activityExpanded) GONE else VISIBLE
         if(round && s.choices.isNotEmpty()) activityToggle.visibility=GONE
         if(firstText==null) { firstText=s.text; hasLiveReply=false }
-        chat.text=s.title; status.text=if(round && s.choices.isNotEmpty() && s.text.isNotBlank()) "“${s.text.take(55)}” · ${s.status}" else s.status
+        chat.text=s.title; status.text=notice?.takeIf { android.os.SystemClock.uptimeMillis() < noticeUntil } ?: if(round && s.choices.isNotEmpty() && s.text.isNotBlank()) "“${s.text.take(55)}” · ${s.status}" else s.status
         status.setTextColor(if(s.needsAttention) Color.rgb(234,191,165) else muted)
         if(s.working && s.text.isNotBlank() && s.text!=firstText) hasLiveReply=true
         val show=(s.recording || interacted || s.needsAttention || hasLiveReply || s.working) && s.text.isNotBlank() && !(round && s.choices.isNotEmpty())
@@ -280,7 +399,9 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
         if(round && show && !activityExpanded) status.visibility=GONE
         modes.visibility=if(s.working&&!s.recording&&s.title!="New request"&&!activityExpanded) VISIBLE else GONE
         queue.alpha=if(s.mode=="queue") 1f else .4f; steer.alpha=if(s.mode=="steer") 1f else .4f
-        orb.appearance=haloAppearance(); orb.recording=s.recording; orb.speaking=s.speaking && !s.recording; orb.working=s.working; orb.level=s.level; orb.invalidate()
+        orb.appearance=haloAppearance(); orb.appearance?.colors?.takeIf { it.size==3 }?.let { auraColors=it.toIntArray() }
+        if(!motion) invalidate()
+        orb.recording=s.recording; orb.speaking=s.speaking && !s.recording; orb.working=s.working; orb.level=s.level; orb.invalidate()
         sideSend?.contentDescription=if(s.recording) "Finish recording and send" else "Send message"
         orb.contentDescription=if(s.recording && s.title=="New request") "Listening. Tap to finish and review your words." else "Hold to talk, release to send"
     }
@@ -289,17 +410,43 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
         if(round) return
         val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
         val ime=insets.getInsets(WindowInsets.Type.ime())
-        setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom)+dp(18))
+        setPadding(bars.left + dp(12), bars.top, bars.right + dp(12), maxOf(bars.bottom, ime.bottom)+dp(18))
+    }
+    // Tap off the panel (on the home screen or app behind it) closes Ally, like Gemini/ChatGPT overlays.
+    // Decided here rather than by a click listener so the panel's own children never see it.
+    private var outsideDown = false
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if(!round) when(e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val r=Rect(); front.getHitRect(r)
+                outsideDown=!r.contains(e.x.toInt(), e.y.toInt())
+                if(outsideDown) return true
+            }
+            MotionEvent.ACTION_MOVE -> if(outsideDown) return true
+            MotionEvent.ACTION_CANCEL -> if(outsideDown) { outsideDown=false; return true }
+            MotionEvent.ACTION_UP -> if(outsideDown) { outsideDown=false; performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY); dismiss(); return true }
+        }
+        return super.dispatchTouchEvent(e)
     }
     fun panelBounds(): Rect = Rect().also { bounds ->
         val origin=IntArray(2); panel.getLocationInWindow(origin)
         bounds.set(origin[0],origin[1],origin[0]+panel.width,origin[1]+panel.height)
     }
+    private var lastGlass = false
     fun glass(enabled: Boolean) {
-        panel.background=GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
-            Color.argb(if(enabled) 225 else 245,36,38,48),Color.argb(if(enabled) 220 else 245,18,20,27))).apply {
-            cornerRadius=dp(28).toFloat(); setStroke(dp(1),Color.argb(35,255,255,255))
+        lastGlass=enabled
+        val liquid=liquidGlass
+        // Liquid glass theme: a lighter, see-through panel with a bright rim (from the Liquid Glass experiment).
+        // Nothing blurs behind this panel (the host window must not frost the app), so even the glass
+        // look stays dense enough that text never mixes with the app underneath.
+        val top=if(liquid) 212 else if(enabled) 225 else 245; val bottom=if(liquid) 200 else if(enabled) 220 else 245
+        fun surface() = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(
+            Color.argb(top,36,38,48),Color.argb(bottom,18,20,27))).apply {
+            cornerRadius=dp(if(liquid) 32 else 28).toFloat(); setStroke(dp(1),Color.argb(if(liquid) 85 else 35,255,255,255))
         }
+        panel.background=surface()
+        chiefPanel?.glass(liquid)
+        dock.background=background(Color.argb(if(liquid) 26 else 13,255,255,255),24,Color.argb(if(liquid) 48 else 18,255,255,255))
     }
     private fun hideKeyboard(v: View) { context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken,0) }
     /** Search only filters the destination list; the entry clears its query via choose(SEARCH). */
@@ -311,15 +458,113 @@ internal class AssistantSheet(context: Context, private val hold: AssistantHold,
     }
     val showingReply get() = replyScroll.visibility == VISIBLE && isShown && reply.text.isNotBlank()
     fun message(text: String) { status.text=text }
+    private var notice: String? = null
+    private var noticeUntil = 0L
+    /** A status line that survives re-renders for a few seconds (e.g. why the Chief couldn't be reached). */
+    fun notice(text: String, millis: Long = 5000) { notice=text; noticeUntil=android.os.SystemClock.uptimeMillis()+millis; status.text=text }
     fun expand(done: () -> Unit) {
         if(expanding) return; expanding=true
         if(!motion) { done(); return }
-        panel.animate().translationY(-dp(26).toFloat()).alpha(0f).setDuration(160).setInterpolator(PathInterpolator(.2f,0f,0f,1f)).withEndAction { done() }.start()
+        auraAnim?.cancel(); auraAnim=ValueAnimator.ofFloat(auraIn,0f).apply { duration=200; addUpdateListener { auraIn=it.animatedValue as Float; invalidate() }; start() }
+        front.animate().translationY(-dp(26).toFloat()).scaleX(1.03f).scaleY(1.03f).alpha(0f).setDuration(180).setInterpolator(PathInterpolator(.3f,0f,.8f,.15f)).withEndAction { done() }.start()
     }
-    fun pause() { keepScreenOn=false; panel.animate().cancel(); orb.active=false; hold.abort() }
+    /** Switches between the Chief call panel and the classic chat panel (the fallback when the Chief can't connect). */
+    fun chief(on: Boolean) {
+        val panelOn=on && chiefPanel!=null
+        if(panelOn==chiefMode) return
+        chiefMode=panelOn
+        if(panelOn) chiefPanel?.reset()
+        panel.visibility=if(panelOn) GONE else VISIBLE
+        voiceDock(false)
+        front.alpha=1f; front.translationY=0f; front.scaleX=1f; front.scaleY=1f
+        glass(lastGlass)
+    }
+    fun voiceDock(show: Boolean, focusText: Boolean = false) {
+        val wasVisible = voiceDockVisible
+        val chiefCard = chiefPanel
+        chiefCard?.motion = motion
+        // Composer → Live: the capsule collapses into the orb first, then the orb takes over in place.
+        if (show && chiefMode && !wasVisible && motion && !morphed && chiefCard != null && chiefCard.isShown) {
+            if (!chiefCard.morphing) chiefCard.morphToLive { morphed = true; voiceDock(true, focusText); morphed = false }
+            return
+        }
+        if (!show) chiefCard?.cancelMotion()
+        // Where the collapsed orb sits on screen right now (before the card goes away).
+        val from = if (morphed && chiefCard != null) IntArray(2).also { chiefCard.pill.getLocationOnScreen(it); it[0] += chiefCard.pill.width / 2; it[1] += chiefCard.pill.height / 2 } else null
+        voiceDockVisible = show && chiefMode
+        chiefPanel?.visibility = if (chiefMode && !voiceDockVisible) VISIBLE else GONE
+        chiefLiveDock?.visibility = if (voiceDockVisible) VISIBLE else GONE
+        if (voiceDockVisible) {
+            chiefPanel?.discardFocus()
+            chiefLiveDock?.apply {
+                bringToFront()
+                animate().cancel(); alpha = 1f; translationX = 0f; translationY = 0f
+                if (from != null) {
+                    // Start exactly where the morph left the orb, then glide to its resting spot.
+                    alpha = 0f
+                    viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+                        override fun onPreDraw(): Boolean {
+                            viewTreeObserver.removeOnPreDrawListener(this)
+                            val at = IntArray(2); getLocationOnScreen(at)
+                            translationX = (from[0] - (at[0] + width / 2)).toFloat()
+                            translationY = (from[1] - (at[1] + height / 2)).toFloat()
+                            alpha = 1f
+                            animate().translationX(0f).translationY(0f).setDuration(350L)
+                                .setInterpolator(PathInterpolator(.2f, 0f, 0f, 1f)).start()
+                            return true
+                        }
+                    })
+                }
+            }
+        }
+        if (wasVisible && !voiceDockVisible && chiefMode && motion) chiefPanel?.appear()
+        if (focusText) chiefPanel?.focusText()
+    }
+
+    fun renderChief(s: ChiefSession) {
+        val chief=chiefPanel ?: return
+        keepScreenOn=s.status=="live"
+        chief.motion = motion
+        val look = haloAppearance()
+        chief.render(s, look)
+        val palette = allyPalette(look?.colors)
+        chiefLiveDock?.palette(palette)
+        chiefLiveDock?.look(look)
+        chiefLiveDock?.render(s.status == "live", s.muted, s.speaking, s.level, !motion)
+    }
+    fun pause() {
+        chiefPanel?.backdrop(null)
+        chiefLiveDock?.animate()?.cancel()
+        squeeze.clear(); squeeze.shownAt=0L; keepScreenOn=false; panel.animate().cancel(); chiefPanel?.animate()?.cancel(); chiefPanel?.cancelMotion(); chiefPanel?.orb?.active=false; auraAnim?.cancel(); orb.active=false; hold.abort()
+    }
+    private companion object {
+        /** Three soft lights drifting along the bottom edge; they rise with the voice level. */
+        const val AURA = """
+            uniform float2 size;
+            uniform float time;
+            uniform float level;
+            uniform float reveal;
+            layout(color) uniform half4 c0;
+            layout(color) uniform half4 c1;
+            layout(color) uniform half4 c2;
+            half4 main(float2 p) {
+                float2 uv=p/size;
+                float d=1.-uv.y;
+                float x=uv.x;
+                float w0=exp(-pow((x-(.18+.10*sin(time*.55)))*2.4,2.));
+                float w1=exp(-pow((x-(.52+.12*sin(time*.42+2.1)))*2.2,2.));
+                float w2=exp(-pow((x-(.84+.09*sin(time*.63+4.2)))*2.4,2.));
+                float rise=(.30+.35*level)*reveal;
+                float h=exp(-d/max(rise,.02))*(.75+.25*sin(time*1.3+x*6.));
+                half3 col=(c0.rgb*w0+c1.rgb*w1+c2.rgb*w2)/max(w0+w1+w2,.001);
+                float a=clamp(h*(.8+.2*level)*reveal,0.,1.);
+                return half4(col*a,a);
+            }
+        """
+    }
 }
 
-private class SheetIcon(context: Context, private val close: Boolean) : View(context) {
+internal class SheetIcon(context: Context, private val close: Boolean) : View(context) {
     private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(162,166,178); strokeWidth=resources.displayMetrics.density*1.5f; style=Paint.Style.STROKE; strokeCap=Paint.Cap.ROUND }
     init { isClickable=true; isFocusable=true }
     override fun onDraw(c: Canvas) {
@@ -328,7 +573,7 @@ private class SheetIcon(context: Context, private val close: Boolean) : View(con
         else { c.drawLine(x-r,y+r,x+r,y-r,p); c.drawLine(x-r*.4f,y-r,x+r,y-r,p); c.drawLine(x+r,y-r,x+r,y+r*.4f,p) }
     }
 }
-private class SendIcon(context: Context) : View(context) {
+internal class SendIcon(context: Context) : View(context) {
     private val p=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.rgb(206,209,220); strokeWidth=resources.displayMetrics.density*1.7f; style=Paint.Style.STROKE; strokeCap=Paint.Cap.ROUND; strokeJoin=Paint.Join.ROUND }
     init { isClickable=true; isFocusable=true }
     override fun onDraw(c: Canvas) { val x=width/2f; val y=height/2f; val r=resources.displayMetrics.density*5; c.drawLine(x,y+r,x,y-r,p); c.drawLine(x-r,y,x,y-r,p); c.drawLine(x+r,y,x,y-r,p) }
@@ -336,13 +581,19 @@ private class SendIcon(context: Context) : View(context) {
 
 /** AGSL port of Orbit/Ally's energy shader; no static bevel or bitmap orb.
  * Below API33, animated moving gradients preserve the same soft palette. */
-private class FluidAssistantOrb(context: Context) : View(context) {
+internal class FluidAssistantOrb(context: Context) : View(context) {
     var active=false; var recording=false; var speaking=false; var working=false; var level=0f
     var appearance: AssistantHaloAppearance? = null
     private var eased=0f
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG)
     private val origin=SystemClock.uptimeMillis()
     private val shader=if(Build.VERSION.SDK_INT>=33) RuntimeShader(SHADER) else null
+    /** Drives the orb from a Live call's state. */
+    fun live(look: AssistantHaloAppearance?, live: Boolean, muted: Boolean, speaking: Boolean, level: Float, reduced: Boolean) {
+        appearance = look; active = !reduced
+        recording = live && !muted && !speaking; this.speaking = speaking; working = !live; this.level = level
+        alpha = if (muted) .45f else 1f; invalidate()
+    }
     fun pressed(value: Boolean) { animate().scaleX(if(value) 1.09f else 1f).scaleY(if(value) 1.09f else 1f).setDuration(if(ValueAnimator.areAnimatorsEnabled()) 180 else 0).start() }
     override fun onDraw(c: Canvas) {
         super.onDraw(c)
@@ -362,13 +613,6 @@ private class FluidAssistantOrb(context: Context) : View(context) {
             val x=width/2f; val y=height/2f; val r=min(x,y)*(.70f+eased*.22f)
             paint.shader=RadialGradient(x+sin(t*.7f)*r*.2f,y+cos(t*.5f)*r*.2f,r,intArrayOf(Color.rgb(206,199,255),Color.rgb(108,147,230),Color.TRANSPARENT),floatArrayOf(0f,.3f,1f),Shader.TileMode.CLAMP)
             c.drawCircle(x,y,r,paint)
-        }
-        if(theme==null && (recording || eased>.01f)) {
-            paint.shader=null; paint.style=Paint.Style.STROKE
-            paint.color=Color.argb((65+eased*170).toInt(),104,174,255)
-            paint.strokeWidth=min(width,height)*(.018f+eased*.035f)
-            c.drawCircle(width/2f,height/2f,min(width,height)*(.28f+eased*.13f),paint)
-            paint.style=Paint.Style.FILL
         }
         if(active&&isAttachedToWindow&&windowVisibility==VISIBLE) postInvalidateDelayed(if(resources.configuration.isScreenRound) 33 else 16)
     }
@@ -419,10 +663,7 @@ private class FluidAssistantOrb(context: Context) : View(context) {
             }
             else -> { glow(x+dx,y+dy,r,colors[1],.6f);glow(x-dx,y-dy,r*.8f,colors[0],.95f);glow(x-r*.15f,y-r*.2f,r*.55f,colors[2],.95f) }
         }
-        paint.shader=null;paint.color=alpha(colors[2],.55f+eased*.4f);paint.strokeCap=Paint.Cap.ROUND
-        if(speaking) { paint.style=Paint.Style.STROKE;paint.strokeWidth=r*(.03f+eased*.05f);c.drawArc(x-r*.9f,y-r*.9f,x+r*.9f,y+r*.9f,phase*180f/Math.PI.toFloat(),110f+eased*90f,false,paint) }
-        if(recording) { paint.style=Paint.Style.STROKE;paint.strokeWidth=r*.06f;for(i in -2..2){val h=r*(.15f+eased*(.85f-abs(i)*.2f));c.drawLine(x+i*r*.22f,y-h/2,x+i*r*.22f,y+h/2,paint)} }
-        paint.style=Paint.Style.FILL
+        paint.shader=null;paint.style=Paint.Style.FILL
     }
     companion object { const val SHADER = """
         uniform float2 resolution;

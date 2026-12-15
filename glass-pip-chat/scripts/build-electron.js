@@ -1,4 +1,4 @@
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { mkdirSync, existsSync, cpSync, rmSync } from 'fs';
 import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const rootDir = join(__dirname, '..');
 const outDir = join(rootDir, 'dist');
+const tscBin = join(rootDir, 'node_modules', 'typescript', 'bin', 'tsc');
 
 console.log('Building Electron files...');
 
@@ -14,7 +15,7 @@ rmSync(join(outDir, 'electron'), { recursive: true, force: true });
 
 // `--rootDir .` pins the layout: electron/main.ts -> dist/electron/main.js
 const tsc = (entry, module, out = 'dist') =>
-  execSync(`npx tsc ${entry} --rootDir . --outDir ${out} --module ${module} --target es2022 --moduleResolution node --esModuleInterop true --skipLibCheck`, {
+  execFileSync(process.execPath, [tscBin, entry, '--rootDir', '.', '--outDir', out, '--module', module, '--target', 'es2022', '--moduleResolution', 'node', '--esModuleInterop', 'true', '--skipLibCheck'], {
     cwd: rootDir,
     stdio: 'inherit',
   });

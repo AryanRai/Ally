@@ -27,6 +27,7 @@ vi.mock('node:net', async () => {
 import { createSurfaceCoordinator, studyPresentation } from './coordinator';
 import { interactions } from '../devices/interactions';
 import {handoffPresentation} from '../devices/handoffPresentation';
+import { publishSharedLook, resetSharedLook } from '../look/sharedLook';
 
 function fixture(visible = false) {
   const hooks = new Map<number, () => void>();
@@ -50,6 +51,19 @@ beforeEach(() => { vi.useFakeTimers(); mocks.point = { x: 500, y: 10 }; });
 afterEach(() => { mocks.app.emit('will-quit'); mocks.ipc.handlers.clear(); mocks.app.removeAllListeners(); mocks.ipc.removeAllListeners(); vi.useRealTimers(); });
 
 describe('native and floating surface coordinator', () => {
+  it('keeps the native Study cursor on the shared palette lead color', () => {
+    resetSharedLook();
+    const look = { orbStyle: 'energy-orb', colors: ['#ff6b35', '#F72585', '#FFB347'] };
+    publishSharedLook(look);
+    const f = fixture(true); f.connect();
+    const cursor = () => f.socket.write.mock.calls.map(([line]) => String(line)).filter(line => line.startsWith('SET CursorColorHex '));
+    expect(cursor()).toEqual([`SET CursorColorHex ${Buffer.from('#FF6B35').toString('base64')}\n`]);
+    publishSharedLook({ ...look, glowIntensity: 20 }); // same lead color: no resend
+    publishSharedLook({ ...look, colors: ['#70F0C0', '#83B8FF', '#FFD378'] });
+    expect(cursor().at(-1)).toBe(`SET CursorColorHex ${Buffer.from('#70F0C0').toString('base64')}\n`);
+    expect(cursor()).toHaveLength(2);
+    resetSharedLook();
+  });
   it('presents decisions in the docked capable notch once and keeps the pill hidden', () => {
     const f=fixture(false); f.connect();
     const request={id:'surface-question',chatId:'codex:surface-test-session',kind:'question' as const,title:'Choose',detail:'Which?',fields:[],actions:[{label:'No',value:'decline'}],expiresAt:Date.now()+60000};

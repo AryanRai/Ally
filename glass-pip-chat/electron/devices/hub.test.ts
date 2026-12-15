@@ -34,6 +34,13 @@ describe('device delivery and approval boundaries', () => {
     hub.receipt('phone-one', { id: item.id, status: 'handed_off' });
     expect((await alarm).ok).toBe(false); hub.close();
   });
+  it('sends chatless requests for on-device confirmation and runs them only after the device approves', async () => {
+    const hub = new DeviceHub(vi.fn()); const send = vi.fn(); hub.connect('phone-one', 'phone', send);
+    const result = hub.command('phone', 'phone_open_url', { url: 'https://example.com/' }); const sent = send.mock.calls[0][0];
+    expect(sent.type).toBe('command'); expect(sent.command.chatId).toBeUndefined();
+    hub.receipt('phone-one', { id: sent.command.id, status: 'approved' }); hub.receipt('phone-one', { id: sent.command.id, status: 'handed_off' });
+    expect(await result).toMatchObject({ ok: true }); hub.close();
+  });
   it('expires requests without execution, and never replays commands', async () => {
     vi.useFakeTimers(); const hub = new DeviceHub(vi.fn()); const send = vi.fn();
     const disconnect = hub.connect('phone-one', 'phone', send);

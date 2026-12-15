@@ -53,7 +53,7 @@ object SurfaceStatus {
 }
 
 object SurfaceActions {
-    fun validChat(id: String) = id.matches(Regex("(?:(?:codex|claude):)?[A-Za-z0-9_-]{1,120}"))
+    fun validChat(id: String) = ChatKey.loose.matches(id)
     fun intent(c: Context, action: String, chatId: String? = null): Intent = (c.packageManager.getLaunchIntentForPackage(c.packageName) ?: Intent()).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         putExtra("allySurface",action)

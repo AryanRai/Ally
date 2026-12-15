@@ -1,6 +1,8 @@
 
 import * as React from "react"
 
+import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity"
+
 export type CloudWaveOrbColors = {
   main: [number, number, number]
   low:  [number, number, number]
@@ -178,6 +180,11 @@ export default function CloudWaveOrb({
     let reduced = motionQuery.matches
 
     const draw = (t: number) => {
+      // Paused while hidden or behind a tutor board; the listeners below schedule us again.
+      if (document.hidden || isTutorActive()) {
+        rafRef.current = 0
+        return
+      }
       if (!lastFrameRef.current) lastFrameRef.current = t
       const dt = Math.min((t - lastFrameRef.current) / 1000, 0.05)
       lastFrameRef.current = t
@@ -211,11 +218,37 @@ export default function CloudWaveOrb({
     }
     motionQuery.addEventListener("change", onMotion)
 
+    const onVisibility = () => {
+      if (document.hidden || isTutorActive()) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = 0
+      } else if (reduced) {
+        draw(performance.now())
+      } else if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(draw)
+      }
+    }
+    document.addEventListener("visibilitychange", onVisibility)
+
+    // A fullscreen tutor board hides the window without document.hidden; pause the same way.
+    const offTutor = onTutorActivity((tutorOn) => {
+      if (tutorOn || document.hidden) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = 0
+      } else if (reduced) {
+        draw(performance.now())
+      } else if (!rafRef.current) {
+        rafRef.current = requestAnimationFrame(draw)
+      }
+    })
+
     rafRef.current = requestAnimationFrame(draw)
 
     return () => {
       cancelAnimationFrame(rafRef.current)
       motionQuery.removeEventListener("change", onMotion)
+      document.removeEventListener("visibilitychange", onVisibility)
+      offTutor()
       gl.deleteProgram(program)
       gl.deleteBuffer(buf)
       timeRef.current = 0

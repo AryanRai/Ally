@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { ChevronDown, ChevronUp, Check, Search, Bot, Terminal } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { ThemeUtils } from '../utils/themeUtils';
@@ -28,6 +28,8 @@ interface ModelOption {
 const PROVIDER_ICON: Record<AgentProvider, React.ReactNode> = {
   claude: <Bot className="w-4 h-4" />,
   codex: <Terminal className="w-4 h-4" />,
+  antigravity: <Bot className="w-4 h-4" />,
+  grok: <Terminal className="w-4 h-4" />,
 };
 
 /** Picker for the agent + model behind the chat (Claude Code or Codex). */
@@ -42,7 +44,7 @@ export const UnifiedModelSelector: React.FC<UnifiedModelSelectorProps> = ({
   compact = false,
   windowSize = 'M',
 }) => {
-  const [models, setModels] = useState<Record<AgentProvider, AgentModel[]>>({ claude: [], codex: [] });
+  const [models, setModels] = useState<Record<AgentProvider, AgentModel[]>>({ claude: [], codex: [], antigravity: [], grok: [] });
   const [missing, setMissing] = useState<AgentProvider[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0, maxHeight: 300 });
@@ -54,10 +56,10 @@ export const UnifiedModelSelector: React.FC<UnifiedModelSelectorProps> = ({
     if (!agent) return;
     (async () => {
       const status = await agent.status();
-      const next: Record<AgentProvider, AgentModel[]> = { claude: [], codex: [] };
+      const next: Record<AgentProvider, AgentModel[]> = { claude: [], codex: [], antigravity: [], grok: [] };
       const notFound: AgentProvider[] = [];
-      for (const p of ['claude', 'codex'] as const) {
-        if (status[p].available) next[p] = await agent.listModels(p);
+      for (const p of ['claude', 'codex', 'antigravity'] as const) {
+        if (status[p]?.available) next[p] = await agent.listModels(p);
         else notFound.push(p);
       }
       setModels(next);
@@ -89,7 +91,7 @@ export const UnifiedModelSelector: React.FC<UnifiedModelSelectorProps> = ({
 
   const groups = useMemo(() => {
     const q = searchQuery.toLowerCase();
-    return (['claude', 'codex'] as const).map(provider => ({
+    return (['claude', 'codex', 'antigravity'] as const).map(provider => ({
       provider,
       options: models[provider]
         .map<ModelOption>(m => ({ id: AGENT_MODEL_PREFIX[provider] + m.id, name: m.name, provider, description: m.description }))

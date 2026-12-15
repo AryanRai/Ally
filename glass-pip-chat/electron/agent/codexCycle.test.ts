@@ -67,6 +67,14 @@ describe('automatic Codex account switching on the same chat', () => {
     expect(h.events.at(-1)).toMatchObject({ kind: 'done', usageLimit: true });
   });
 
+  it('never moves an API (Vercel) chat to a plan account, or marks one limited', () => {
+    const h = harness();
+    runCodexTurnCycling({ ...h.opts, codexApi: true }, e => h.events.push(e), h.start, h.accounts);
+    h.runs[0].emit({ kind: 'done', delivery: 'not_sent', usageLimit: true, isError: true, error: 'limit' });
+    expect(h.runs).toHaveLength(1);
+    expect(h.accounts.limited).not.toHaveBeenCalled();
+    expect(h.events.at(-1)).toMatchObject({ kind: 'done', usageLimit: true });
+  });
   it('does not switch after Stop, or when automatic switching is off', () => {
     const h = harness();
     const run = runCodexTurnCycling(h.opts, e => h.events.push(e), h.start, h.accounts);

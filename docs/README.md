@@ -57,8 +57,11 @@ Setup guides, feature references, and engineering notes for the desktop, Android
 
 ## Architecture and maintenance
 
+- [Project structure](project-structure.md): map of top-level directories, build/start scripts, and `glass-pip-chat/` internals.
+- [Antigravity & Grok Build providers](antigravity-and-grok-providers.md): session discovery, Desktop 1-way sync vs. CLI 2-way sync, and key files.
 - [Cross-chat routing](cross-chat-routing.md): authenticated discovery, reading, and explicitly requested forwarding through the agents’ tools.
 - [Realtime perception](realtime-agent.md): capture sessions, relevance classification, policy gating, and contextual cards.
+- [Chief of Staff](chief-of-staff.md): the voice orchestrator, live calls across PC/phone/watch with handoff, Join Call, LiveKit tokens and the verbal-approval safety rules.
 - [Desktop and Android integration](main-integration-20261018.md): a dated integration and validation snapshot.
 - Collaboration scratchpad (`agent-collaboration.md`, kept locally and not published): file ownership, active deployment slots, and handoffs. Read it before changing shared code or restarting a live instance.
 

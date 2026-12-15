@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within, waitFor } from '@testing-library/react';
-import ChatSidebar, { groupByProject, runningEntries, recentEntries } from './ChatSidebar';
+import ChatSidebar, { groupByProject, runningEntries, recentEntries, dateBuckets } from './ChatSidebar';
 import type { Chat } from '@/types/chat';
 
 const chat = (provider: 'claude' | 'codex', sessionId: string): Chat => ({ id: provider, title: `${provider} conversation`, messages: [], createdAt: 1, updatedAt: 2, agent: { provider, sessionId, cwd: 'C:\\Users\\test' } });
@@ -60,13 +60,16 @@ describe('provider sections', () => {
     ]);
     expect(groups.flatMap(g => g.entries)).toHaveLength(2);
   });
-  it('renders large Claude/Codex headers, per-row labels and working-folder context', () => {
+  it('keeps the engine and working-folder layout behind the By folder tab', () => {
+    localStorage.removeItem('ally-sidebar-view');
     render(<ChatSidebar chats={[chat('claude', 'c'), chat('codex', 'x')]} activeChat="codex" onChatSelect={() => {}} onChatCreate={() => {}} onChatDelete={() => {}} onChatRename={() => {}} isCollapsed={false} onToggleCollapse={() => {}} theme="dark" platform="win32" homeCwd="C:/Users/test" />);
+    expect(screen.queryByRole('heading', { name: 'Claude' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'By folder' }));
     expect(screen.getByRole('heading', { name: 'Claude' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Codex' })).toBeInTheDocument();
     expect(screen.getAllByText('Working folders')).toHaveLength(2);
     expect(screen.getAllByText('Home')).toHaveLength(2);
-    expect(screen.queryByText('Projects')).not.toBeInTheDocument();
+    localStorage.removeItem('ally-sidebar-view');
   });
 });
 
@@ -95,33 +98,32 @@ it('shows blue unread dots for linked and native chats without clearing them fro
   window.pip = { agent: { readStates, markRead } } as unknown as typeof window.pip;
   try {
     render(<ChatSidebar chats={[chat('codex', 'x'), chat('claude', 'c')]} activeChat="claude" onChatSelect={() => {}} onChatCreate={() => {}} onChatDelete={() => {}} onChatRename={() => {}} isCollapsed={false} onToggleCollapse={() => {}} theme="dark" platform="win32" />);
-    fireEvent.click(screen.getByRole('button', { name: /Recent & unread/ }));
-    await waitFor(() => expect(screen.getAllByLabelText('Unread reply')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByLabelText('Unread reply')).toHaveLength(1));
     expect(markRead).not.toHaveBeenCalled();
   } finally { window.pip = original; }
 });
 
-it('opens recent chats like a folder and reveals every remaining chat only on View more', () => {
-  const chats = Array.from({ length: 12 }, (_, i) => ({ ...chat('codex', `session-${i}`), id: `chat-${i}`, title: `Chat ${i}`, createdAt: i + 1, updatedAt: i + 1 }));
+it('lists recent chats by date, newest first, with Show more past the limit', () => {
+  const now = Date.now();
+  const chats = Array.from({ length: 45 }, (_, i) => ({ ...chat('codex', `session-${i}`), id: `chat-${i}`, title: `Chat ${i}`, createdAt: i + 1, updatedAt: i < 2 ? now - 10 * 86400000 : now - i }));
   const select = vi.fn();
-  const props = { chats, activeChat: null, onChatSelect: select, onChatCreate: vi.fn(), onChatDelete: vi.fn(), onChatRename: vi.fn(), isCollapsed: false, onToggleCollapse: vi.fn(), theme: 'dark' as const, platform: 'win32' };
-  const { unmount } = render(<ChatSidebar {...props} />);
+  render(<ChatSidebar chats={chats} activeChat={null} onChatSelect={select} onChatCreate={vi.fn()} onChatDelete={vi.fn()} onChatRename={vi.fn()} isCollapsed={false} onToggleCollapse={vi.fn()} theme="dark" platform="win32" />);
   const recent = within(screen.getByRole('region', { name: 'Recent chats' }));
-  expect(recent.getByRole('button', { name: /Recent & unread/ })).toHaveAttribute('aria-expanded', 'false');
-  expect(recent.queryByText('Chat 11')).not.toBeInTheDocument();
-  fireEvent.click(recent.getByRole('button', { name: /Recent & unread/ }));
-  expect(recent.getByRole('button', { name: /Recent & unread/ })).toHaveAttribute('aria-expanded', 'true');
-  expect(recent.getByText('Chat 11')).toBeInTheDocument();
+  expect(recent.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
   expect(recent.queryByText('Chat 0')).not.toBeInTheDocument();
-  fireEvent.click(recent.getByRole('button', { name: 'View more (6)' }));
-  for (const c of chats) expect(recent.getByText(c.title)).toBeInTheDocument();
+  fireEvent.click(recent.getByRole('button', { name: 'Show 5 more' }));
+  expect(recent.getByRole('heading', { name: 'Previous 30 days' })).toBeInTheDocument();
   fireEvent.click(recent.getByText('Chat 0'));
   expect(select).toHaveBeenCalledWith('chat-0');
-  fireEvent.click(recent.getByRole('button', { name: 'View less' }));
+  fireEvent.click(recent.getByRole('button', { name: 'Show less' }));
   expect(recent.queryByText('Chat 0')).not.toBeInTheDocument();
-  unmount();
-  render(<ChatSidebar {...props} />);
-  expect(within(screen.getByRole('region', { name: 'Recent chats' })).getByRole('button', { name: /Recent & unread/ })).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('groups entries into standard date buckets', () => {
+  const now = new Date(2026, 5, 15, 12).getTime(), DAY = 86400000;
+  const e = (t: number) => ({ kind: 'chat' as const, chat: chat('codex', String(t)), updatedAt: t });
+  expect(dateBuckets([e(now), e(now - DAY), e(now - 3 * DAY), e(now - 20 * DAY), e(now - 90 * DAY)], now).map(b => b.label))
+    .toEqual(['Today', 'Yesterday', 'Previous 7 days', 'Previous 30 days', 'Older']);
 });
 
 it('keeps older unread chats behind View more without acknowledging their receipt', async () => {
@@ -134,8 +136,6 @@ it('keeps older unread chats behind View more without acknowledging their receip
     render(<ChatSidebar chats={chats} activeChat={null} onChatSelect={vi.fn()} onOpenAgentSession={open} onChatCreate={vi.fn()} onChatDelete={vi.fn()} onChatRename={vi.fn()} isCollapsed={false} onToggleCollapse={vi.fn()} theme="dark" platform="win32" />);
     const recent = within(screen.getByRole('region', { name: 'Recent chats' }));
     await waitFor(() => expect(recent.getByLabelText('Unread reply')).toBeInTheDocument());
-    fireEvent.click(recent.getByRole('button', { name: /Recent & unread/ }));
-    fireEvent.click(recent.getByRole('button', { name: 'View more (3)' }));
     fireEvent.click(recent.getByText('Unread conversation'));
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ provider: 'claude', id: 'older-unread' }));
     expect(markRead).not.toHaveBeenCalled();

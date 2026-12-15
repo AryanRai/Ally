@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-vi.mock('./thumbs.js', () => ({ thumbnails: (images?: string[]) => images?.length ? images : undefined }));
+vi.mock('./thumbs.js', async () => { const { localImageDataUrl } = await vi.importActual<typeof import('./imageFile.js')>('./imageFile.js'); return { thumbnails: (images?: string[]) => images?.length ? images : undefined, localImageThumbnail: localImageDataUrl }; });
 vi.mock('./codexMigration.js', () => ({ mappedCodexSession: (id: string) => id, codexMigrationAliases: () => ({}) }));
 import { CodexRpc } from './codexRpc';
 import { closeCodexHistory, codexHistoryMessages, cooperativeCodexHistoryMessages, listCodexChats, listCodexChatsPage, loadCodexChat, repairCodexDeviceTitle } from './codexHistory';

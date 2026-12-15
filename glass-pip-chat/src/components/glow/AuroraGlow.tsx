@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { isTutorActive, onTutorActivity } from '../../lib/tutorActivity';
 import { hexToUnitRgb, type GlowPalette } from './palette';
 import { createQuadProgram, easeOutCubic, prefersReducedMotion } from './webgl';
 
@@ -59,7 +60,14 @@ void main() {
 
 const FADE_IN_MS = 500;
 const FADE_OUT_MS = 520;
-const SETTINGS = { speed: 0.22, intensity: 0.85, wave: [6, -6] as const, skyTop: '#020308', skyBottom: '#0D1B2A' };
+const SETTINGS = { speed: 0.22, intensity: 0.85, wave: [6, -6] as const };
+
+/** The aurora's dark sky, tinted from the selected palette (not a fixed navy) so the whole glow reads as that style. */
+export function auroraSky(colors: readonly string[]): { top: [number, number, number]; bottom: [number, number, number] } {
+  const [a, b] = [hexToUnitRgb(colors[0] ?? '#000000'), hexToUnitRgb(colors[1] ?? colors[0] ?? '#000000')];
+  const shade = (c: [number, number, number], k: number) => c.map(v => v * k) as [number, number, number];
+  return { top: shade(a, 0.03), bottom: shade(b, 0.16) };
+}
 
 interface AuroraGlowProps {
   active: boolean;
@@ -72,9 +80,12 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fade = useRef({ from: 0, to: active ? 1 : 0, start: 0, value: 0 });
+  // Restarts the draw loop below when the glow becomes active again.
+  const wake = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     fade.current = { from: fade.current.value, to: active ? 1 : 0, start: performance.now(), value: fade.current.value };
+    wake.current?.();
   }, [active]);
 
   const key = colors.join(',');
@@ -90,21 +101,42 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
     gl.uniform3f(uniform('uColor1'), ...c1);
     gl.uniform3f(uniform('uColor2'), ...c2);
     gl.uniform3f(uniform('uColor3'), ...c3);
-    gl.uniform3f(uniform('uSkyTop'), ...hexToUnitRgb(SETTINGS.skyTop));
-    gl.uniform3f(uniform('uSkyBottom'), ...hexToUnitRgb(SETTINGS.skyBottom));
+    const sky = auroraSky(key.split(','));
+    gl.uniform3f(uniform('uSkyTop'), ...sky.top);
+    gl.uniform3f(uniform('uSkyBottom'), ...sky.bottom);
     gl.uniform1f(uniform('uSpeed'), SETTINGS.speed);
     gl.uniform2f(uniform('uWaveDirection'), SETTINGS.wave[0], SETTINGS.wave[1]);
 
     const reduced = prefersReducedMotion();
     let time = 0;
     let frame = 0;
+    let running = false;
+    // The aurora is pinned to the composer, so the rect only changes when the
+    // window does — measure once and on resize instead of every frame.
+    let rect = root.getBoundingClientRect();
+    const onResize = () => {
+      rect = root.getBoundingClientRect();
+    };
+    window.addEventListener('resize', onResize);
+
+    // Hidden windows and fullscreen tutor boards both pause the loop; the
+    // listeners below resume it when neither is covering us anymore.
+    const paused = () => document.hidden || isTutorActive();
+    const resume = () => {
+      if (!running && !paused()) {
+        running = true;
+        frame = requestAnimationFrame(draw);
+      }
+    };
 
     const draw = (now: number) => {
+      running = false;
+      if (paused()) return;
       const f = fade.current;
       const t = Math.min(1, (now - f.start) / (f.to ? FADE_IN_MS : FADE_OUT_MS));
       f.value = f.from + (f.to - f.from) * easeOutCubic(t);
 
-      const { width, height } = root.getBoundingClientRect();
+      const { width, height } = rect;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const pw = Math.max(2, Math.round(width * dpr));
       const ph = Math.max(2, Math.round(height * dpr));
@@ -122,13 +154,27 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
         gl.uniform1f(uniform('iTime'), time);
         gl.uniform1f(uniform('uIntensity'), f.value * SETTINGS.intensity);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      } else if (!f.to) {
+        // Fully faded out: stop the loop until the next active transition.
+        return;
       }
+      running = true;
       frame = requestAnimationFrame(draw);
     };
+    // The [active] effect calls this when the glow turns back on.
+    wake.current = resume;
+    const onVisibility = () => resume();
+    document.addEventListener('visibilitychange', onVisibility);
+    const offTutor = onTutorActivity(() => resume());
+    running = true;
     frame = requestAnimationFrame(draw);
 
     return () => {
+      wake.current = null;
       cancelAnimationFrame(frame);
+      window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibility);
+      offTutor();
       quad.dispose();
     };
   }, [key]);

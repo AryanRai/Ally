@@ -1,15 +1,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createShakeDetector } from './shake';
 
+vi.mock('../window.js', () => ({ getWindow: () => null }));
+
 /** Feed a triangle wave: `swings` sweeps of `amplitude` px, each lasting `swingMs`. */
 function wiggle(feed: (x: number, t: number) => void, { swings, amplitude, swingMs, start = 0 }: { swings: number; amplitude: number; swingMs: number; start?: number }) {
-  const steps = Math.max(2, Math.round(swingMs / 16));
+  const steps = Math.max(2, Math.round(swingMs / 40));
   let t = start;
   for (let s = 0; s < swings; s++) {
     for (let i = 1; i <= steps; i++) {
       const progress = i / steps;
       const x = s % 2 === 0 ? amplitude * progress : amplitude * (1 - progress);
-      feed(500 + x, (t += 16));
+      feed(500 + x, (t += 40));
     }
   }
   return t;

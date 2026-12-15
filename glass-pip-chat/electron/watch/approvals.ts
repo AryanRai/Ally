@@ -11,6 +11,35 @@ const cancelAction = { value: 'cancel', label: 'Cancel' };
 const choices = [{ value: 'accept', label: 'Allow once' }, { value: 'decline', label: 'Deny' }, cancelAction];
 const formCancel = { action: 'cancel', content: null, _meta: null };
 
+/** Claude Code's stdio permission prompt (control_request can_use_tool), answered with its control_response body. */
+export const CLAUDE_TOOL_PERMISSION = 'claude/canUseTool';
+const claudeDeny = (message: string) => ({ behavior: 'deny', message });
+function claudeInputSummary(input: any): string {
+  if (!input || typeof input !== 'object') return '';
+  const lead = input.command ?? input.file_path ?? input.path ?? input.url ?? input.pattern ?? input.query;
+  const text = typeof lead === 'string' ? lead : JSON.stringify(input, null, 1);
+  return text.length > 1500 ? text.slice(0, 1500) + '…' : text;
+}
+function claudeToolSpec(p: any): Spec {
+  const input = p?.input && typeof p.input === 'object' ? p.input : {};
+  const cancel = claudeDeny('The user cancelled this request.');
+  if (p?.tool_name === 'AskUserQuestion' && Array.isArray(input.questions) && input.questions.length && input.questions.length <= 6) {
+    const fields: ApprovalField[] = input.questions.map((q: any, i: number) => ({ id: String(i), label: [q.header, q.question].filter(Boolean).join(' — '), secret: false, required: true,
+      options: (Array.isArray(q.options) ? q.options : []).map((o: any) => ({ value: String(o.label), label: [o.label, o.description].filter(Boolean).join(' — ') })), freeText: true }));
+    return { title: 'Claude has a question', detail: '', fields, actions: [{ value: 'submit', label: 'Send answer' }, cancelAction], cancel,
+      answer: a => a.action !== 'submit' ? cancel : { behavior: 'allow', updatedInput: { ...input,
+        answers: Object.fromEntries(input.questions.map((q: any, i: number) => [String(q.question), String(a.values?.[String(i)] ?? '')])) } } };
+  }
+  const name = String(p?.display_name || p?.tool_name || 'a tool').replace(/^mcp__(.+?)__/, '$1 · ');
+  const suggestions = (Array.isArray(p?.permission_suggestions) ? p.permission_suggestions : []).filter((s: any) => s?.destination === 'session');
+  return { title: `Allow Claude to use ${name}?`, detail: [p?.description, claudeInputSummary(input), p?.decision_reason, p?.blocked_path && `Path: ${p.blocked_path}`].filter(Boolean).join('\n\n'),
+    fields: [], cancel,
+    actions: [{ value: 'accept', label: 'Allow once' }, ...(suggestions.length ? [{ value: 'acceptForSession', label: 'Allow for this session' }] : []), { value: 'decline', label: 'Deny' }, cancelAction],
+    answer: a => a.action === 'accept' ? { behavior: 'allow', updatedInput: input }
+      : a.action === 'acceptForSession' && suggestions.length ? { behavior: 'allow', updatedInput: input, updatedPermissions: suggestions }
+      : claudeDeny(a.action === 'cancel' ? 'The user cancelled this request.' : 'The user denied this action.') };
+}
+
 export function watchPermission(value: unknown): AgentPermission {
   if (value == null) return 'readonly';
   if (value === 'readonly' || value === 'edit' || value === 'full') return value;
@@ -18,6 +47,7 @@ export function watchPermission(value: unknown): AgentPermission {
 }
 
 export function approvalSpec(method: string, p: any): Spec {
+  if (method === CLAUDE_TOOL_PERMISSION) return claudeToolSpec(p);
   const detail = [p.reason, p.command, p.cwd, p.networkApprovalContext && JSON.stringify(p.networkApprovalContext),
     p.additionalPermissions && JSON.stringify(p.additionalPermissions)].filter(Boolean).join('\n\n');
   if (method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {

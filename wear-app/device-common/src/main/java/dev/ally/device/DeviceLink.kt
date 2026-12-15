@@ -29,6 +29,8 @@ object DeviceLink {
     var viewerHandler: ((Context,JSONObject)->Unit)?=null
     /** Large-file transfer status/completion events pushed from the desktop bridge. */
     var transferHandler: ((Context, JSONObject) -> Unit)? = null
+    /** Chief of Staff calls: "chief_call" Join Call invitations and "call_state" (which device holds the call). */
+    var callHandler: ((Context, JSONObject) -> Unit)? = null
     /** Phone-only: closes the notification shade through Ally's control service, if it is on. */
     var closeNotificationShade: (() -> Boolean)? = null
     fun sendControl(message: JSONObject): Boolean = service?.send(message) == true
@@ -181,7 +183,9 @@ object DeviceLink {
     }
     internal fun executeAuthorized(c: Context, item: JSONObject, connection: String) {
         if(service?.connectionId != connection || item.optLong("expiresAt") <= System.currentTimeMillis()) return
-        val activity = foregroundActivity.get()?.takeIf { !it.isFinishing && it.hasWindowFocus() }
+        // The Allow screen opened from a notification rarely has focus yet (the shade is still closing) when the
+        // approved command arrives, but it was started by the user's tap, so it may start the app.
+        val activity = foregroundActivity.get()?.takeIf { !it.isFinishing && !it.isDestroyed && (it.hasWindowFocus() || it is DeviceDecisionActivity) }
         if(activity == null && item.optString("action") !in setOf("watch_haptic", "watch_show_card", "phone_notify")) {
             val waiting = JSONObject(item.toString()).put("authorized",true).put("_connection",connection).put("interaction",true).put("interactionState","continue").put("detail",item.optString("body"))
             save(c,waiting); notify(c,waiting); return
@@ -295,10 +299,11 @@ object DeviceLink {
         val openIntent = alertIntent(c,item)
         val open = PendingIntent.getActivity(c, id.hashCode(), openIntent.putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val dismiss = PendingIntent.getBroadcast(c, id.hashCode(), Intent(c, DeviceDismissReceiver::class.java).putExtra("id", id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val title = if(item.optBoolean("authorized")) "Continue approved action" else if (item.optBoolean("command")) "Approve: ${item.optString("action").replace('_', ' ')}" else "${DeviceAlerts.kind(item)} · ${item.optString("title")}"
+        val (title, text, engine) = DeviceAlerts.headline(item)
         val icon=c.resources.getIdentifier("ic_ally","drawable",c.packageName).takeIf{it!=0} ?: android.R.drawable.ic_dialog_info
         val builder = Notification.Builder(c, channel).setSmallIcon(icon)
-            .setContentTitle(title.take(80)).setContentText(item.optString("body").take(160)).setStyle(Notification.BigTextStyle().bigText(item.optString("body").take(if(response) 280 else 1200)))
+            .setContentTitle(title.take(80)).setContentText(text.take(160)).setStyle(Notification.BigTextStyle().bigText(text.take(if(response) 280 else 1200)))
+            .also { b -> engine?.let { b.setSubText(it) }; chatId.substringBefore(':').takeIf { it in ChatKey.providers }?.let { b.setColor(ChatKey.color(it).toInt()) } }
             .setCategory(if(item.optBoolean("interaction") || response) Notification.CATEGORY_MESSAGE else Notification.CATEGORY_STATUS).setGroup(if(chatId.isNotBlank()) "ally-chat:$chatId" else "ally-device").setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(!response)
             .setContentIntent(open).setDeleteIntent(dismiss).setAutoCancel(true)
         DeviceInteractions.notificationActions(item).forEach { (value,label) ->
@@ -395,6 +400,8 @@ class DeviceLinkService : Service() {
                     "viewer_offer","viewer_stop"->if(DeviceAccess.protocol.value)DeviceLink.viewerHandler?.invoke(this@DeviceLinkService,msg)
                     "device_access_state" -> if(DeviceAccess.protocol.value)DeviceAccess.receive(this@DeviceLinkService,msg)
                     "tap_target", "tap_review", "tap_feedback", "tap_unavailable", "tap_rejected","tap_session_status" -> DeviceLink.tapHandler?.invoke(this@DeviceLinkService, msg)
+                    "chief_call", "call_state" -> DeviceLink.callHandler?.invoke(this@DeviceLinkService, msg)
+                    "look" -> SharedLook.receive(this@DeviceLinkService, msg.optJSONObject("look"))
                     "transfer_complete", "transfer_status" -> DeviceLink.transferHandler?.invoke(this@DeviceLinkService, msg)
                     "agent_activity" -> msg.optJSONObject("activity")?.let { SurfaceStatus.save(this@DeviceLinkService,it);LiveAgentNotifications.update(this@DeviceLinkService,it) }
                     "interaction", "interaction_closed", "interaction_ack", "interaction_sync" -> { DeviceLink.interactionEvent(this@DeviceLinkService,msg,connectionId); refreshSurfaces() }

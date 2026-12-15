@@ -23,10 +23,10 @@ export type ClaudeLoginEvent =
 
 const CHECK_TIMEOUT_MS = 60_000;
 
-function run(bin: string, args: string[], input?: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+export function runClaudeCli(bin: string, args: string[], input?: string, env: NodeJS.ProcessEnv = childEnv()): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise(resolve => {
     const launcher = launcherFor(bin);
-    const child = spawn(launcher.command, [...launcher.prefixArgs, ...args], { env: childEnv(), shell: launcher.shell, windowsHide: true });
+    const child = spawn(launcher.command, [...launcher.prefixArgs, ...args], { env, shell: launcher.shell, windowsHide: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill(), CHECK_TIMEOUT_MS);
@@ -39,17 +39,17 @@ function run(bin: string, args: string[], input?: string): Promise<{ code: numbe
 }
 
 /** Who the CLI is signed in as, and whether that login actually works (one tiny request). */
-export async function checkClaudeAccount(bin: string): Promise<ClaudeAccount> {
+export async function checkClaudeAccount(bin: string, env?: NodeJS.ProcessEnv): Promise<ClaudeAccount> {
   let email: string | undefined;
   let plan: string | undefined;
   try {
-    const status = JSON.parse((await run(bin, ['auth', 'status', '--json'])).stdout);
+    const status = JSON.parse((await runClaudeCli(bin, ['auth', 'status', '--json'], undefined, env)).stdout);
     if (!status.loggedIn) return { ok: false, error: 'Not signed in.' };
     email = status.email;
     plan = status.subscriptionType;
   } catch { /* older CLI: fall through to the real request */ }
 
-  const probe = await run(bin, ['-p', '--output-format', 'json', '--max-turns', '1', '--no-session-persistence'], 'Reply with OK');
+  const probe = await runClaudeCli(bin, ['-p', '--output-format', 'json', '--max-turns', '1', '--no-session-persistence'], 'Reply with OK', env);
   try {
     const result = JSON.parse(probe.stdout.trim().split('\n').at(-1) ?? '');
     if (!result.is_error) return { ok: true, email, plan };

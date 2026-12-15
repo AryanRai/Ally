@@ -71,6 +71,7 @@ class WatchViewModel(app: Application) : AndroidViewModel(app) {
     fun olderMessages() = current.olderMessages()
     fun answerApproval(action: String, values: Map<String, String>) = current.answerApproval(action, values)
     fun appearance(look: WatchLook) = current.appearance(look)
+    fun matchPc(on: Boolean) = current.matchPc(on)
     fun autoRead(value: Boolean) = current.autoRead(value)
     fun replyAlerts(value: Boolean) = current.replyAlerts(value)
     fun shouldRequestAlerts() = current.shouldRequestAlerts()

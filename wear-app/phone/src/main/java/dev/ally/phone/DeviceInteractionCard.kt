@@ -10,6 +10,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -31,9 +32,13 @@ internal fun DeviceInteractionCard(item: JSONObject, showHeading: Boolean = true
     val awaiting = DeviceInteractions.awaiting(item, now)
     var expanded by rememberSaveable(id, awaiting) { mutableStateOf(awaiting) }
     Column(Modifier.fillMaxWidth()) {
-        Text("${if(expanded) "⌄" else "›"} ${item.optString("title")} · ${DeviceInteractions.status(item, now)}",fontSize=12.sp,modifier=Modifier.fillMaxWidth().clickable { expanded=!expanded }.padding(vertical=10.dp))
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp),modifier=Modifier.fillMaxWidth().clickable { expanded=!expanded }.padding(vertical=10.dp)) {
+            Box(Modifier.size(7.dp).background(if(awaiting) Warm else Muted.copy(alpha=.5f),androidx.compose.foundation.shape.CircleShape))
+            Text("${item.optString("title")} · ${DeviceInteractions.status(item, now)}",color=if(awaiting) White else Muted,fontSize=13.sp,fontFamily=Geist,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+            Glyph("chevron",Modifier.size(13.dp).graphicsLayer { rotationZ = if(expanded) 90f else 0f },Muted)
+        }
         if(expanded) Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-        if(showHeading) MicroLabel(if(DeviceInteractions.awaiting(item,now)) { if(item.optString("kind") == "question") "Ally needs your answer" else "Your approval needed" } else { if(item.optString("kind") == "question") "Question" else "Approval" },color=if(DeviceInteractions.awaiting(item,now)) Warm else Muted)
+        if(showHeading && !active) MicroLabel(if(DeviceInteractions.awaiting(item,now)) { if(item.optString("kind") == "question") "Ally needs your answer" else "Your approval needed" } else { if(item.optString("kind") == "question") "Question" else "Approval" },color=if(DeviceInteractions.awaiting(item,now)) Warm else Muted)
         if(active) ChatApproval(item,id in sending) { action,values -> DeviceLink.answerInteraction(activity,item,action,values) }
         else Column(Modifier.fillMaxWidth().background(Panel,RoundedCornerShape(14.dp)).padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text(item.optString("title"),fontSize=15.sp)

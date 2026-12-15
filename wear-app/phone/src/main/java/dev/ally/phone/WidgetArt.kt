@@ -28,10 +28,10 @@ internal object WidgetArt {
     fun button(look:PhoneLook):Bitmap {
         val bitmap=Bitmap.createBitmap(320,88,Bitmap.Config.ARGB_8888)
         val canvas=Canvas(bitmap);val p=Paint(Paint.ANTI_ALIAS_FLAG)
-        p.shader=LinearGradient(0f,0f,320f,88f,look.palette.colors.map{it.copy(alpha=.16f).toArgb()}.toIntArray(),null,Shader.TileMode.CLAMP)
+        p.shader=LinearGradient(0f,0f,320f,88f,look.colors.map{it.copy(alpha=.16f).toArgb()}.toIntArray(),null,Shader.TileMode.CLAMP)
         canvas.drawRoundRect(RectF(2f,2f,318f,86f),24f,24f,p)
         p.style=Paint.Style.STROKE;p.strokeWidth=2f
-        p.shader=LinearGradient(0f,0f,320f,88f,look.palette.colors.map{it.copy(alpha=.8f).toArgb()}.toIntArray(),null,Shader.TileMode.CLAMP)
+        p.shader=LinearGradient(0f,0f,320f,88f,look.colors.map{it.copy(alpha=.8f).toArgb()}.toIntArray(),null,Shader.TileMode.CLAMP)
         canvas.drawRoundRect(RectF(2f,2f,318f,86f),24f,24f,p)
         return bitmap
     }

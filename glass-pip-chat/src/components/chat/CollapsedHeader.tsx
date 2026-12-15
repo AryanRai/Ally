@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { ArrowUp, ChevronDown, Clipboard, GripVertical, Lasso, Maximize2, MoreHorizontal, Play, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Message, Segment } from '@/types/chat';

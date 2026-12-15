@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import ExpandedChatSurface from './ExpandedChatSurface';
 
-vi.mock('framer-motion', () => ({ motion: { div: ({ children, initial: _i, animate: _a, transition: _t, ...props }: any) => <div {...props}>{children}</div> } }));
+vi.mock('motion/react', () => ({ motion: { div: ({ children, initial: _i, animate: _a, transition: _t, ...props }: any) => <div {...props}>{children}</div> } }));
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it('does not construct an unopened transcript, and retains state through hidden parent updates', () => {

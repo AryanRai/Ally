@@ -1,5 +1,5 @@
 import { Activity, memo, startTransition, useEffect, useRef, useState, type ReactNode } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 
 export const CHAT_COLLAPSE_MS = 200;
 

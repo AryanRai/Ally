@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CopyIcon, GitBranchIcon, PencilIcon, RefreshCcwIcon, Trash2Icon, CheckIcon } from 'lucide-react';
+import { CopyIcon, GitBranchIcon, PencilIcon, RefreshCcwIcon, Trash2Icon, CheckIcon, ClipboardIcon, FileTextIcon } from 'lucide-react';
 import { Message, MessageAction, MessageActions, MessageContent } from '@/components/ai-elements/message';
 import { Reasoning, ReasoningContent, ReasoningTrigger } from '@/components/ai-elements/reasoning';
 import { Shimmer } from '@/components/ai-elements/shimmer';
@@ -7,7 +7,10 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import type { Message as ChatMessageType, Segment } from '@/types/chat';
 import type { AgentUsage } from '@/types/agent';
-import ToolCall, { describeTool, ImageStrip } from './ToolCall';
+import ToolCall, { describeTool } from './ToolCall';
+import { ChatImages } from './ChatImages';
+import PlanCard from './PlanCard';
+import { foldPlan } from '@/lib/agentPlan';
 import { needsClaudeLogin, openClaudeLogin } from '@/lib/claudeLogin';
 import { readableReply, watchUserText } from '@/lib/watchPresentation';
 import WatchReplyContent, { OriginalMessage } from './WatchReplyContent';
@@ -88,6 +91,7 @@ export const AgentReply = memo(function AgentReply({ text, thinking, segments, s
     </Reasoning>;
     return <WatchReplyContent key={part.itemId ?? i} compact={compact} streaming={streaming && i === groups.length - 1} content={part.content ?? ''} />;
   });
+  const plan = foldPlan(original.flatMap(part => part.toolExecution ? [part.toolExecution] : []));
   const tools = activity.filter(part => part.type === 'tool').length;
   const updates = activity.filter(part => part.type === 'text').length;
   const elapsed = durationMs != null && durationMs > 0 ? ` · ${Math.max(1, Math.round(durationMs / 1000))}s` : '';
@@ -95,6 +99,7 @@ export const AgentReply = memo(function AgentReply({ text, thinking, segments, s
     {thinking && !inlineThinking && <Reasoning isStreaming={streaming && parts.length === 0} defaultOpen={false} className="mb-1">
       <ReasoningTrigger /><ReasoningContent>{thinking}</ReasoningContent>
     </Reasoning>}
+    {plan && !compact && <PlanCard plan={plan} streaming={streaming} />}
     {canSummarize ? <>
       <details className="my-2 text-xs text-foreground/55" key="completed-activity">
         <summary className="cursor-pointer select-none py-2">Activity · {tools} steps · {updates} updates{elapsed}</summary>
@@ -117,7 +122,7 @@ function UsageLine({ usage }: { usage: AgentUsage }) {
     usage.durationMs != null && `${Math.round(usage.durationMs / 1000)}s`,
   ].filter(Boolean);
   if (!parts.length) return null;
-  return <p className="px-label select-none text-foreground/30">{parts.join(' · ')}</p>;
+  return <span className="ml-1.5 select-none text-[11px] tabular-nums text-foreground/40">{parts.join(' · ')}</span>;
 }
 
 interface ChatMessageProps {
@@ -187,16 +192,22 @@ const SavedChatMessage = memo(function SavedChatMessage({ message, sessionWorkin
 
   return (
     <Message from={message.role}>
-      {message.metadata?.image && (
-        <img
-          src={message.metadata.image}
-          alt="Circled region"
-          className="ml-auto max-h-40 border border-border shadow-[0_0_18px_rgba(255,255,255,0.08)]"
-        />
+      {message.metadata?.image && <ChatImages images={[message.metadata.image]} align="end" alt="Attached image" />}
+      {isUser && !!message.metadata?.images?.length && <ChatImages images={message.metadata.images} align="end" alt="Attached image" />}
+      {!!message.metadata?.files?.length && (
+        <div className={`flex flex-wrap gap-2 ${isUser ? 'justify-end' : ''}`}>
+          {message.metadata.files.map(file => (
+            <button key={file.path} type="button" title={file.path} onClick={() => void window.pip?.openLocalDocument?.(file.path).catch(() => {})}
+              className="flex max-w-60 items-center gap-2.5 rounded-xl bg-white/[0.06] px-2.5 py-2 text-left ring-1 ring-white/10 transition-colors hover:bg-white/[0.09]">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-500/80 text-white"><FileTextIcon className="size-4" /></span>
+              <span className="min-w-0 truncate text-xs font-medium">{file.name}</span>
+            </button>
+          ))}
+        </div>
       )}
       <MessageContent>
         {isUser ? (
-          <div><p className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">{text}</p>
+          <div><p className="whitespace-pre-wrap break-words">{text}</p>
             {text !== message.content && <OriginalMessage text={message.content} label="Request details" />}
           </div>
         ) : (
@@ -209,14 +220,13 @@ const SavedChatMessage = memo(function SavedChatMessage({ message, sessionWorkin
       {!isUser && needsClaudeLogin(message.content) && (
         <Button size="sm" variant="outline" className="w-fit" onClick={openClaudeLogin}>Sign in to Claude Code</Button>
       )}
-      {!!message.metadata?.images?.length && <ImageStrip images={message.metadata.images} className="ml-auto" />}
-      {message.metadata?.usage && <UsageLine usage={message.metadata.usage} />}
+      {!isUser && !!message.metadata?.images?.length && <ChatImages images={message.metadata.images} />}
       {message.metadata?.context && (
-        <p className="px-label ml-auto max-w-full truncate" title={message.metadata.context}>
-          + clipboard · {message.metadata.context.slice(0, 60)}
+        <p className="ml-auto inline-flex max-w-[85%] items-center gap-1.5 truncate rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-foreground/60" title={message.metadata.context}>
+          <ClipboardIcon className="size-3 shrink-0" /><span className="truncate">Clipboard · {message.metadata.context.slice(0, 60)}</span>
         </p>
       )}
-      <MessageActions className={`opacity-0 transition-opacity group-hover:opacity-100 ${isUser ? 'ml-auto' : ''}`}>
+      <MessageActions className={`-mt-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 ${isUser ? 'ml-auto' : '-ml-1.5'}`}>
         <MessageAction tooltip={copied ? 'Copied' : 'Copy'} onClick={copy}>
           {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
         </MessageAction>
@@ -232,6 +242,7 @@ const SavedChatMessage = memo(function SavedChatMessage({ message, sessionWorkin
         <MessageAction tooltip="Delete" onClick={() => onDelete(message.id)}>
           <Trash2Icon className="size-3.5" />
         </MessageAction>
+        {!isUser && message.metadata?.usage && <UsageLine usage={message.metadata.usage} />}
       </MessageActions>
     </Message>
   );

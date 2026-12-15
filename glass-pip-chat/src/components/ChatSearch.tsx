@@ -1,9 +1,11 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { LoaderCircle, Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { EngineDot } from '@/components/EngineTag';
+import type { AgentProvider } from '@/types/agent';
 
 export interface ChatSearchHit {
-  provider: 'claude' | 'codex';
+  provider: AgentProvider;
   id: string;
   title: string;
   folder?: string;
@@ -17,7 +19,7 @@ export type SearchChats = (query: string) => Promise<ChatSearchResult>;
 const DEBOUNCE_MS = 180;
 const PENDING_RETRY_MS = 1500;
 const PENDING_RETRIES = 4;
-const TAG = { claude: 'Claude', codex: 'Codex' };
+const TAG: Record<AgentProvider, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' };
 
 /** The desktop window's read-only search over Ally's chat index (electron/chatsMcp). */
 export const desktopSearchChats: SearchChats = query => window.pip.chatsMcp.search(query);
@@ -139,7 +141,7 @@ function ChatSearch({ search, onOpen, onActiveChange, focusRequest, onFocused }:
                 <span className="min-w-0 flex-1 truncate text-[13px] text-foreground/90">{hit.title || 'Untitled'}</span>
                 <span className="shrink-0 font-mono text-[10px] text-foreground/30">{age(hit.updatedAt)}</span>
               </span>
-              <span className="block truncate text-[10px] text-foreground/40">{TAG[hit.provider]}{hit.folder ? ` · ${folderName(hit.folder)}` : ''}</span>
+              <span className="flex min-w-0 items-center gap-1.5 truncate text-[10px] text-foreground/40"><EngineDot provider={hit.provider} />{TAG[hit.provider]}{hit.folder ? ` · ${folderName(hit.folder)}` : ''}</span>
               {hit.snippet && <span className="line-clamp-2 text-[11px] leading-snug text-foreground/55">{hit.snippet}</span>}
             </button>
           ))}

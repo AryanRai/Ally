@@ -1,5 +1,6 @@
 import { hiddenConversation } from '../agent/codexDiscovery.js';
 import type { AgentProvider } from '../agent/types.js';
+import { parseChatKey } from '../agent/providers.js';
 
 export type AssistantStatus = 'running' | 'needs_input' | 'unread' | 'completed' | 'stopped' | 'error';
 export interface AssistantActivityRow {
@@ -24,8 +25,8 @@ export function assistantActivity(rows: AssistantActivityRow[], attention: strin
     const row = merged.get(key);
     if (row) { row.status = 'needs_input'; row.detail = 'Waiting for your answer'; }
     else {
-      const match = /^(codex|claude):([\w-]+)$/.exec(key);
-      if (match) merged.set(key, { id: key, provider: match[1] as AgentProvider, sessionId: match[2], title: 'Conversation needs input', status: 'needs_input', detail: 'Waiting for your answer', unread: true, updatedAt: now });
+      const parsed = parseChatKey(key);
+      if (parsed) merged.set(key, { id: key, provider: parsed.provider, sessionId: parsed.id, title: 'Conversation needs input', status: 'needs_input', detail: 'Waiting for your answer', unread: true, updatedAt: now });
     }
   }
   const ordered = [...merged.values()].sort((a, b) => Number(live(b)) - Number(live(a)) || Number(b.status === 'needs_input') - Number(a.status === 'needs_input') || b.updatedAt - a.updatedAt);

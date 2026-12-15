@@ -1,5 +1,6 @@
 
 import { cn } from "@/lib/utils";
+import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity";
 import { useEffect, useRef } from "react";
 
 export type AgentAvatarProps = Omit<
@@ -37,6 +38,12 @@ const SPARKLE_BOOST = 25;
 /** Scale pulse: whole avatar breathes in size */
 const SCALE_PULSE_SPEED = 0.0008;
 const SCALE_PULSE_AMOUNT = 0.03;
+
+/**
+ * The fastest oscillation above has a ~1.6s period, so ~30fps is visually the
+ * same as the display rate while costing a fraction of the 36 blurred fills.
+ */
+const FRAME_INTERVAL_MS = 32;
 
 /** Max hue spread from base — wider for richer color variation */
 const HUE_SPREAD = 45;
@@ -147,8 +154,20 @@ const AgentAvatar = ({
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let shouldAnimate = animated && !motionQuery.matches;
+    let lastFrame = -Infinity;
+    let onScreen = true;
 
     const draw = (time: number) => {
+      // Paused while hidden, scrolled away or behind a tutor board; the listeners below schedule us again.
+      if (document.hidden || isTutorActive() || !onScreen) {
+        rafRef.current = 0;
+        return;
+      }
+      if (shouldAnimate && time - lastFrame < FRAME_INTERVAL_MS) {
+        rafRef.current = requestAnimationFrame(draw);
+        return;
+      }
+      lastFrame = time;
       ctx.clearRect(0, 0, size, size);
 
       // Scale pulse — whole avatar breathes
@@ -242,27 +261,74 @@ const AgentAvatar = ({
       }
     };
 
+    const drawNow = () => {
+      lastFrame = -Infinity;
+      draw(0);
+    };
+
     const handleMotionChange = () => {
       cancelAnimationFrame(rafRef.current);
       shouldAnimate = animated && !motionQuery.matches;
       if (shouldAnimate) {
         rafRef.current = requestAnimationFrame(draw);
       } else {
-        draw(0);
+        drawNow();
       }
     };
 
     motionQuery.addEventListener("change", handleMotionChange);
 
+    const handleVisibilityChange = () => {
+      if (document.hidden || isTutorActive()) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      } else if (shouldAnimate) {
+        if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+      } else {
+        drawNow(); // static avatar: repaint the frame a hidden mount skipped
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    // A fullscreen tutor board hides the window without document.hidden; pause the same way.
+    const offTutor = onTutorActivity((tutorOn) => {
+      if (tutorOn || document.hidden) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      } else if (shouldAnimate) {
+        if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+      } else {
+        drawNow(); // static avatar: repaint the frame a hidden mount skipped
+      }
+    });
+
+    const visibility =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver(([entry]) => {
+            onScreen = entry?.isIntersecting ?? true;
+            if (!onScreen) {
+              cancelAnimationFrame(rafRef.current);
+              rafRef.current = 0;
+            } else if (!document.hidden && !isTutorActive()) {
+              if (!shouldAnimate) drawNow();
+              else if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+            }
+          });
+    visibility?.observe(canvas);
+
     if (shouldAnimate) {
       rafRef.current = requestAnimationFrame(draw);
     } else {
-      draw(0);
+      drawNow();
     }
 
     return () => {
+      visibility?.disconnect();
       cancelAnimationFrame(rafRef.current);
       motionQuery.removeEventListener("change", handleMotionChange);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      offTutor();
     };
   }, [seed, size, animated]);
 

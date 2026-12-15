@@ -13,6 +13,9 @@ export function attachmentName(name: string): string {
 }
 /** Opaque, authenticated assets. HTTP clients can never nominate a local path. */
 export class DeviceMedia {
+  // Linked local files by revision: device history polls re-scan every reply,
+  // and must not reread and rehash files that have not changed.
+  private linked = new Map<string, DeviceAttachment>();
   constructor(private root: string) { fs.mkdirSync(root, { recursive: true }); }
   put(bytes: Buffer, name: string, declared = 'application/octet-stream'): DeviceAttachment {
     if (!bytes.length || bytes.length > MAX_ATTACHMENT) throw new Error('Attachments must be between 1 byte and 20 MB');
@@ -63,7 +66,14 @@ export class DeviceMedia {
       try {
         const stat = fs.statSync(file);
         if (!stat.isFile() || stat.size > MAX_ATTACHMENT || !stat.size) continue;
-        assets.push(this.put(fs.readFileSync(file), path.basename(file)));
+        const key = `${file}|${stat.size}|${stat.mtimeMs}`;
+        let asset = this.linked.get(key);
+        if (!asset || !fs.existsSync(path.join(this.root, `${asset.id}.json`))) {
+          asset = this.put(fs.readFileSync(file), path.basename(file));
+          this.linked.delete(key); this.linked.set(key, asset);
+          if (this.linked.size > 512) this.linked.delete(this.linked.keys().next().value!);
+        }
+        assets.push(asset);
       } catch { /* A missing attachment stays visible as its original link. */ }
     }
     return assets;

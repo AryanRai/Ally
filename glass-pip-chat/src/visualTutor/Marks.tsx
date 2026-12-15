@@ -3,14 +3,16 @@ import type { TutorMark } from '../../electron/visualTutor/types';
 export const colors = { mint: '#70f0c0', blue: '#83b8ff', amber: '#ffd378', pink: '#ff9bc8', white: '#ffffff' };
 
 /** No generated HTML, JS, external resources or arbitrary SVG paths are evaluated. */
-export default function Marks({ marks, width, height, prefix = 'tutor' }: { marks: TutorMark[]; width: number; height: number; prefix?: string }) {
+/** `ink` draws every mark in one color: the user's own pen follows the shared theme. */
+export default function Marks({ marks, width, height, prefix = 'tutor', ink }: { marks: TutorMark[]; width: number; height: number; prefix?: string; ink?: string }) {
+  const palette: Record<keyof typeof colors, string> = ink ? { mint: ink, blue: ink, amber: ink, pink: ink, white: ink } : colors;
   const p = (point: { x: number; y: number }) => ({ x: point.x * width / 1000, y: point.y * height / 1000 });
   return <svg viewBox={`0 0 ${width} ${height}`} width="100%" height="100%" aria-label="Visual explanation" className="tutor-marks">
-    <defs>{Object.entries(colors).map(([name, color]) => <marker key={name} id={`${prefix}-${name}`} markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L9 5 L1 9" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></marker>)}</defs>
+    <defs>{Object.entries(palette).map(([name, color]) => <marker key={name} id={`${prefix}-${name}`} markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M1 1 L9 5 L1 9" fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></marker>)}</defs>
     {marks.map(mark => {
       const first = p(mark.points[0]);
       const last = p(mark.points[1] ?? mark.points[0]);
-      const color = colors[mark.color];
+      const color = palette[mark.color];
       const x = Math.min(first.x, last.x), y = Math.min(first.y, last.y), w = Math.abs(first.x - last.x), h = Math.abs(first.y - last.y);
       let shape;
       switch (mark.kind) {

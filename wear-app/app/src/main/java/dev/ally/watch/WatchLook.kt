@@ -22,7 +22,17 @@ data class WatchLook(
     val listeningEyes: Boolean = true,
     val reducedMotion: Boolean = false,
     val backdrop: Boolean = true,
+    /** The PC's exact palette while "Match PC" is on (shared with the phone). */
+    val colorsOverride: List<Color>? = null,
+    val glowStyle: String = "default",
 ) {
+    val colors: List<Color> get() = colorsOverride ?: palette.colors
+
+    /** Follow the desktop's orb, palette and glow (null clears the override). */
+    fun synced(pc: dev.ally.device.PcLook?): WatchLook = if (pc == null) copy(colorsOverride = null, glowStyle = "default") else copy(
+        style = OrbStyle.entries.find { it.name == pc.orbName } ?: style,
+        glow = GlowLevel.entries.find { it.name == pc.glowLevel } ?: glow,
+        colorsOverride = pc.colors.map { Color(it) }, glowStyle = pc.glowStyle)
     fun save(prefs: SharedPreferences) {
         prefs.edit().putString("look.style", style.name).putString("look.palette", palette.name)
             .putString("look.glow", glow.name).putBoolean("look.eyes", listeningEyes)
@@ -37,6 +47,6 @@ data class WatchLook(
             listeningEyes = prefs.getBoolean("look.eyes", true),
             reducedMotion = prefs.getBoolean("look.reducedMotion", false),
             backdrop = prefs.getBoolean("look.backdrop", true),
-        )
+        ).synced(dev.ally.device.SharedLook.active(prefs))
     }
 }

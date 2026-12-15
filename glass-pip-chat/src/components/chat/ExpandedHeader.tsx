@@ -9,8 +9,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { UnifiedModelSelector } from '../UnifiedModelSelector';
 import OutputMuteButton from './OutputMuteButton';
+import ShareMenu from './ShareMenu';
+import type { Message } from '@/types/chat';
 
 interface ExpandedHeaderProps {
   platform: string;
@@ -35,6 +36,8 @@ interface ExpandedHeaderProps {
   size: string;
   showSpeechControls: boolean;
   onSpeechToggle: () => void;
+  messages?: Message[];
+  agentLabel?: string;
 }
 
 const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
@@ -42,8 +45,6 @@ const iconButton = 'size-6 rounded-sm text-muted-foreground hover:text-foregroun
 
 /** Expanded window header: Tanker wordmark, chat title, agent picker, window controls. */
 export default function ExpandedHeader({
-  platform,
-  theme,
   isResizing,
   activeChat,
   headerTitleEdit,
@@ -53,10 +54,6 @@ export default function ExpandedHeader({
   onContextToggle,
   contextToggleEnabled,
   onContextToggleChange,
-  currentModel,
-  showModelSelector,
-  onModelSelectorToggle,
-  onModelSelect,
   onSizeChange,
   onSettings,
   onCollapseToggle,
@@ -64,6 +61,8 @@ export default function ExpandedHeader({
   size,
   showSpeechControls,
   onSpeechToggle,
+  messages = [],
+  agentLabel,
 }: ExpandedHeaderProps) {
   const hasClipboard = hasNewContext && !!(contextData.clipboard || contextData.selectedText);
 
@@ -110,16 +109,8 @@ export default function ExpandedHeader({
 
       <div className="flex shrink-0 items-center gap-0.5" style={{ ...noDrag, userSelect: 'none' }}>
         <OutputMuteButton />
-        <UnifiedModelSelector
-          platform={platform}
-          theme={theme}
-          currentModel={currentModel}
-          onModelSelect={onModelSelect}
-          showSelector={showModelSelector}
-          onToggleSelector={onModelSelectorToggle}
-          compact
-          windowSize={size as 'S' | 'M' | 'L'}
-        />
+        <ShareMenu title={activeChat?.title} messages={messages} agentLabel={agentLabel} />
+        {/* Engine and model live in the composer (AgentSelectors); no second picker here. */}
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

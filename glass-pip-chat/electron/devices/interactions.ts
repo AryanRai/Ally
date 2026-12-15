@@ -15,9 +15,15 @@ type Event = { type: 'interaction'; request: ChatInteraction } | { type: 'intera
 interface Pending { request: ChatInteraction; answer: (answer: ApprovalAnswer) => void; cancel: () => void; timer: ReturnType<typeof setTimeout>; answering: boolean }
 export function originatingChat(args: Record<string, unknown>, caller?: string): string {
   const value = caller || args.chatId;
-  if (typeof value !== 'string' || !/^(codex|claude):[\w-]{8,100}$/.test(value)) throw Error('Provide the originating chatId as provider:sessionId so the request appears in the correct conversation.');
+  if (typeof value !== 'string' || !/^(codex|claude|antigravity|grok):[\w-]{8,100}$/.test(value)) throw Error('Provide the originating chatId as provider:sessionId so the request appears in the correct conversation.');
   if (caller && args.chatId && args.chatId !== caller) throw Error('chatId does not match the calling chat.');
   return value;
+}
+
+/** Device actions from a client with no Ally chat (e.g. a cloud MCP connector) have no conversation to show the
+ *  approval in. They go to the device as a plain command, which still needs explicit confirmation on the device. */
+export function deviceOrigin(args: Record<string, unknown>, caller?: string): string | undefined {
+  return !caller && (args.chatId === undefined || args.chatId === '') ? undefined : originatingChat(args, caller);
 }
 
 /** Only genuine server-held requests enter this registry. No MCP tool can answer it. */
