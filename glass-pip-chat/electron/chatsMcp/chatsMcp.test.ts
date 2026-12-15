@@ -1,5 +1,17 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { authorize, chatServerPort, registerDeviceTool } from './index';
+import {
+  authorize,
+  chatServerPort,
+  isAntigravityMcpRegistered,
+  refreshAntigravityMcpUrl,
+  registerAntigravityMcp,
+  registerDeviceTool,
+  unregisterAntigravityMcp,
+} from './index';
+import { originatingChat } from '../devices/interactions';
 import { handleRpc } from './protocol';
 import { allyChatsMcpServers, forwarding, setEndpoint } from './registry';
 import { ChatIndex, scoreChat, terms } from './search';
@@ -151,6 +163,7 @@ describe('registry', () => {
     setEndpoint({ port: 18766, token: 'f'.repeat(48) });
     expect(allyChatsMcpServers({ provider: 'codex', sessionId: 'a' }).ally_chats).toMatch(/\?caller=codex%3Aa$/);
     expect(allyChatsMcpServers({ provider: 'claude', ephemeral: true })).toEqual({});
+    expect(allyChatsMcpServers({ provider: 'claude', newSessionId: 'n1' }).ally_chats).toMatch(/\?caller=claude%3An1$/);
     forwarding.add('codex:a');
     expect(allyChatsMcpServers({ provider: 'codex', sessionId: 'a' })).toEqual({});
     forwarding.clear();
@@ -162,4 +175,49 @@ it('keeps chat routing off bridge and speech ports, including old saved settings
   expect(chatServerPort(18765)).toBe(18767); expect(chatServerPort(18766)).toBe(18767);
   expect(chatServerPort(18768)).toBe(18768); expect(chatServerPort(undefined)).toBe(18767);
   expect(chatServerPort(65535)).toBe(18767); expect(chatServerPort(-1)).toBe(18767);
+});
+
+describe('Antigravity MCP registration & caller auth', () => {
+  it('registers, detects, refreshes, and removes ally_chats in Antigravity mcp_config.json without clobbering other servers', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ally-ag-mcp-'));
+    try {
+      const cfgDir = path.join(home, '.gemini', 'config');
+      const agDir = path.join(home, '.gemini', 'antigravity');
+      fs.mkdirSync(cfgDir, { recursive: true });
+      fs.mkdirSync(agDir, { recursive: true });
+      const agFile = path.join(agDir, 'mcp_config.json');
+      fs.writeFileSync(agFile, JSON.stringify({ mcpServers: { existing: { command: 'uvx' } } }, null, 2));
+
+      const url1 = 'http://127.0.0.1:18767/mcp/' + 'a'.repeat(48);
+      const url2 = 'http://127.0.0.1:18768/mcp/' + 'a'.repeat(48);
+
+      expect(isAntigravityMcpRegistered(url1, home)).toBe(false);
+      expect(registerAntigravityMcp(url1, home)).toBe('added');
+      expect(isAntigravityMcpRegistered(url1, home)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(agFile, 'utf8')).mcpServers).toEqual({
+        existing: { command: 'uvx' },
+        ally_chats: { url: url1 },
+      });
+
+      refreshAntigravityMcpUrl(url2, home);
+      expect(isAntigravityMcpRegistered(url2, home)).toBe(true);
+
+      unregisterAntigravityMcp(home);
+      expect(isAntigravityMcpRegistered(url2, home)).toBe(false);
+      expect(JSON.parse(fs.readFileSync(agFile, 'utf8')).mcpServers).toEqual({ existing: { command: 'uvx' } });
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts antigravity chatId in authorize() and originatingChat()', () => {
+    const token = 'b'.repeat(48);
+    const gate = authorize(
+      { method: 'POST', url: `/mcp/${token}?caller=antigravity%3A09bd1b0b-3a28-409e-bf73-e0352a3eac43`, headers: { host: '127.0.0.1:18767' } },
+      token,
+      18767,
+    );
+    expect(gate).toEqual({ ok: true, caller: 'antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43' });
+    expect(originatingChat({ chatId: 'antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43' })).toBe('antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43');
+  });
 });

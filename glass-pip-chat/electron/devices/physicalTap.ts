@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { HandoffVisual } from './handoffPresentation.js';
-interface HandoffChat { id:string;provider:'codex'|'claude';title:string;sessionId?:string }
+import type { AgentProvider } from '../agent/types.js';
+interface HandoffChat { id:string;provider:AgentProvider;title:string;sessionId?:string }
 
 export interface TapAdvertiser { start(beacon: string, status: (error?: string) => void): () => void }
 interface Client {

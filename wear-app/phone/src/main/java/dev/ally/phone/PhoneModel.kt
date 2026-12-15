@@ -23,10 +23,10 @@ import java.util.UUID
 
 data class PhoneChat(val id: String, val title: String, val provider: String, val cwd: String, val unread: Boolean = false, val sessionKey: String = "", val createdAt: Long = 0, val api: Boolean = false) {
     /** Codex chats on the Vercel API are labelled so they are never mistaken for plan chats. */
-    val engine get() = if (provider == "codex") (if (api) "Codex · API" else "Codex") else "Claude"
+    val engine get() = if (provider == "codex") (if (api) "Codex · API" else "Codex") else dev.ally.device.ChatKey.short(provider)
 }
-data class PhoneMessage(val id: String, val role: String, val text: String, val cards: List<ReplyCard> = emptyList(), val attachments: List<DeviceAttachment> = emptyList(), val timestamp: Long = System.currentTimeMillis(), val steps: List<ChatStep> = emptyList(), val commentary: List<String> = emptyList(), val timeline: List<ChatActivityEntry> = emptyList(), val durationMs: Long = 0)
-data class PhoneState(val timeline: List<ChatActivityEntry> = emptyList(), val activityStartedAt: Long = 0, val activityDurationMs: Long = 0, val progress: List<LiveProgress> = emptyList(), val progressTurnId: String = "", val speaking: Boolean = false, val speakerLevel: Float = 0f, val speechError: String = "",val resumeToken: String? = null, val canStop: Boolean = false,val readReceipt: ChatReadReceipt? = null, val chats: List<PhoneChat> = emptyList(), val messages: List<PhoneMessage> = emptyList(), val selected: PhoneChat? = null,
+data class PhoneMessage(val id: String, val role: String, val text: String, val cards: List<ReplyCard> = emptyList(), val attachments: List<DeviceAttachment> = emptyList(), val timestamp: Long = System.currentTimeMillis(), val steps: List<ChatStep> = emptyList(), val commentary: List<String> = emptyList(), val timeline: List<ChatActivityEntry> = emptyList(), val durationMs: Long = 0, val plan: ChatPlan? = null)
+data class PhoneState(val timeline: List<ChatActivityEntry> = emptyList(), val plan: ChatPlan? = null, val activityStartedAt: Long = 0, val activityDurationMs: Long = 0, val progress: List<LiveProgress> = emptyList(), val progressTurnId: String = "", val speaking: Boolean = false, val speakerLevel: Float = 0f, val speechError: String = "",val resumeToken: String? = null, val canStop: Boolean = false,val readReceipt: ChatReadReceipt? = null, val chats: List<PhoneChat> = emptyList(), val messages: List<PhoneMessage> = emptyList(), val selected: PhoneChat? = null,
     val permissionChanging: Boolean = false, val permissionStatus: String = "",
     val queue: MessageQueue = MessageQueue(), val queueChanging: Boolean = false, val queueError: String = "",
     val running: List<PhoneChat> = emptyList(), val runningStatus: String = "Checking live status…", val liveText: String = "", val steps: List<ChatStep> = emptyList(),
@@ -87,7 +87,7 @@ internal class PhoneConversation(private val app: Application, private val chatK
         (pendingChat ?: chatKey.takeIf { it.isNotBlank() })?.let { id -> task {
             try { history(id) } finally { if (turn != null) poll() }
         } }
-        inputText?.let { text -> state.update { it.copy(voiceDraft = text, inputStatus = "Previous input delivery unconfirmed. Use Retry before sending again.") } }
+        inputText?.let { text -> state.update { it.copy(voiceDraft = text, inputStatus = "Your last message may not have arrived") } }
     }
     private fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
     suspend fun request(path: String, body: JSONObject? = null, audio: ByteArray? = null): JSONObject = withContext(Dispatchers.IO) {
@@ -216,10 +216,16 @@ internal class PhoneConversation(private val app: Application, private val chatK
     fun catalog(provider: String = state.value.provider, more: Boolean = false) {
         if (voiceActive || state.value.loading) return
         val offset = if (more) state.value.more ?: return else 0
-        task { val r = try { request("/v1/chats?provider=$provider&offset=$offset") } catch(e: Exception) { if(e is CancellationException)throw e; if(provider!="codex" || dev.ally.phone.codex.PhoneCodex.chats().length()==0)throw e;JSONObject().put("chats",JSONArray()) }; val a = r.optJSONArray("chats") ?: JSONArray()
+        task { val r = try { request("/v1/chats?provider=$provider&offset=$offset") } catch(e: Exception) { if(e is CancellationException)throw e; if(provider!="codex" || (dev.ally.phone.codex.PhoneCodex.chats().length()==0 && !dev.ally.phone.codex.PhoneEngine.runsOnPhone(getApplication())))throw e;JSONObject().put("chats",JSONArray()) }; val a = r.optJSONArray("chats") ?: JSONArray()
             if(provider=="codex" && !more) {val local=dev.ally.phone.codex.PhoneCodex.chats();for(i in 0 until local.length())a.put(local.getJSONObject(i))}
             state.update { it.copy(provider = provider, chats = ((if (more) it.chats else emptyList()) + (0 until a.length()).map { i -> chat(a.getJSONObject(i)) }).distinctBy { c -> c.id }, more = if (r.isNull("nextOffset")) null else r.optInt("nextOffset")) }
         }
+    }
+    /** Every engine's newest chats in one list, newest first: the drawer's Recents, like Claude's and ChatGPT's. */
+    suspend fun recentChats(): List<PhoneChat> = kotlinx.coroutines.coroutineScope {
+        val lists = dev.ally.device.ChatKey.providers.keys.map { p -> async { try { request("/v1/chats?provider=$p&offset=0").optJSONArray("chats") } catch (e: Exception) { if (e is CancellationException) throw e; null } } }.awaitAll()
+        val local = dev.ally.phone.codex.PhoneCodex.chats()
+        (lists + local).filterNotNull().flatMap { a -> (0 until a.length()).map { chat(a.getJSONObject(it)) } }.distinctBy { it.id }.sortedByDescending { it.createdAt }
     }
     fun select(id: String) {
         if (state.value.importingShare || voiceActive || state.value.busy || state.value.loading || (state.value.selected != null && (turn != null || pendingText != null || inputText != null))) return
@@ -230,7 +236,7 @@ internal class PhoneConversation(private val app: Application, private val chatK
         val r = request("/v1/chats/${enc(id)}$before")
         if (expectedSelection != null && (state.value.selected?.id != expectedSelection || state.value.loading || state.value.busy || voiceActive || turn != null)) return
         val selected = chat(r.getJSONObject("chat")); val a = r.optJSONArray("messages") ?: JSONArray()
-        val messages = (0 until a.length()).map { val m = a.getJSONObject(it); val reply = ReplyContentParser.parse(m); PhoneMessage(m.optString("id"), m.optString("role"), reply.text, reply.cards, AttachmentParser.list(m), m.optLong("timestamp"), ChatActivityParser.steps(m), reply.commentary, ChatTimelineParser.read(m), ChatTimelineParser.duration(m)) }
+        val messages = (0 until a.length()).map { val m = a.getJSONObject(it); val reply = ReplyContentParser.parse(m); PhoneMessage(m.optString("id"), m.optString("role"), reply.text, reply.cards, AttachmentParser.list(m), m.optLong("timestamp"), ChatActivityParser.steps(m), reply.commentary, ChatTimelineParser.read(m), ChatTimelineParser.duration(m), ChatPlanParser.read(m)) }
 
         state.update { it.copy(resumeToken = if (older) it.resumeToken else r.optJSONObject("interrupted")?.optString("token")?.takeIf { t -> t.isNotBlank() }, canStop = r.optBoolean("canStop"), readReceipt = if (older) it.readReceipt else ChatReadReceipt.parse(r.optJSONObject("readState")), selected = selected, provider = selected.provider, externalRunning = r.optBoolean("running") && r.optString("activeTurnId").let { t -> t.isBlank() || t == "null" }, syncStatus = "", liveText = if (it.selected?.id == selected.id) it.liveText else "", messages = if (older) (messages + it.messages).distinctBy { m -> m.id } else if (expectedSelection != null) mergePhoneHistory(it.messages, messages) else messages, before = if (expectedSelection != null && it.messages.isNotEmpty()) it.before else if (r.isNull("before")) null else r.optInt("before"), permission = prefs.getString("phonePermission:${selected.id}", "readonly")!!) }
         r.optString("activeTurnId").takeIf { it.isNotBlank() && it != "null" }?.let { turn = it; prefs.edit().putString("phoneTurn", it).apply() }
@@ -261,6 +267,8 @@ internal class PhoneConversation(private val app: Application, private val chatK
         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Retry only while still viewing this reply. */ }
     }
     fun older() { if(voiceActive) return; val id = state.value.selected?.id ?: return; task { history(id, true) } }
+    /** Picks the engine for the next new chat now, before its chat list loads. */
+    fun useProvider(provider: String) { if (provider in dev.ally.device.ChatKey.providers) state.update { it.copy(provider = provider) } }
     fun newChat() { if (voiceActive || state.value.busy || state.value.loading || turn != null || pendingText != null || inputText != null) return; task {
         val id = prefs.getString("phoneNewRequest", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("phoneNewRequest", it).commit() }
         val r = request("/v1/chats", JSONObject().put("provider", state.value.provider).put("requestId", id)); history(r.getJSONObject("chat").getString("id")); prefs.edit().remove("phoneNewRequest").apply()
@@ -400,15 +408,17 @@ internal class PhoneConversation(private val app: Application, private val chatK
     }
     fun dismissInput() {
         if (state.value.loading) return
+        // Only a discarded uncertain send needs the reminder; a plain error just goes away.
+        val hadInput = inputText != null
         inputText = null; inputId = null; inputTurn = null; inputMode = null; inputShare = false
         prefs.edit().remove("phoneInputText").remove("phoneInputId").remove("phoneInputTurn").remove("phoneInputMode").remove("phoneInputShare").apply()
-        state.update { it.copy(error = "", inputStatus = "Check chat history before resending unconfirmed input") }
+        state.update { it.copy(error = "", inputStatus = if (hadInput) "Discarded. Check the chat before sending it again." else "") }
     }
     fun retry() { if (inputText != null) addInput(inputText!!) else if (turn != null) poll() else pendingText?.let(::send) ?: state.value.selected?.let { select(it.id) } ?: catalog() }
     private fun poll() {
         if (pollJob?.isActive == true) return
         val current = turn ?: return
-        state.update { it.copy(busy = true, timeline = emptyList(), steps = emptyList(), progress = emptyList(), activityStartedAt = 0, activityDurationMs = 0, error = "", activity = "Working…") }
+        state.update { it.copy(busy = true, timeline = emptyList(), plan = null, steps = emptyList(), progress = emptyList(), activityStartedAt = 0, activityDurationMs = 0, error = "", activity = "Working…") }
         pollJob = viewModelScope.launch {
             try {
                 while (isActive) {
@@ -437,7 +447,7 @@ internal class PhoneConversation(private val app: Application, private val chatK
                     progress(r, current)
                     MessageQueue.parse(r)?.let { q -> if(!state.value.queueChanging && (state.value.queue.chatId!=q.chatId || q.revision>=state.value.queue.revision)) state.update { it.copy(queue=q) } }
                     if (nextApproval != null && nextApproval.optString("id") != state.value.approval?.optString("id")) pulse(true)
-                    state.update { it.copy(timeline = ChatTimelineParser.read(r), activityStartedAt = r.optLong("startedAt"), activityDurationMs = ChatTimelineParser.duration(r), steps = ChatActivityParser.steps(r), liveAttachments = AttachmentParser.list(r), liveText = r.optString("liveText").take(12000), activity = r.optString("activity", "Working…"), approval = nextApproval) }
+                    state.update { it.copy(timeline = ChatTimelineParser.read(r), plan = ChatPlanParser.read(r), activityStartedAt = r.optLong("startedAt"), activityDurationMs = ChatTimelineParser.duration(r), steps = ChatActivityParser.steps(r), liveAttachments = AttachmentParser.list(r), liveText = r.optString("liveText").take(12000), activity = r.optString("activity", "Working…"), approval = nextApproval) }
                     if (r.optString("status") in setOf("done", "error")) {
                         pulse(true)
                         turn = null
@@ -450,7 +460,7 @@ internal class PhoneConversation(private val app: Application, private val chatK
                         try {
                             state.value.selected?.let { history(it.id) }
                         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Final text remains readable. */ }
-                        if (finalReply != null) state.update { it.copy(liveText = "", liveAttachments = emptyList(), messages = if (it.messages.lastOrNull()?.let { m -> m.role == "assistant" && m.text == finalReply.text && m.cards == finalReply.cards } == true) it.messages.dropLast(1) + it.messages.last().copy(attachments = (it.messages.last().attachments + it.liveAttachments).distinctBy { a -> a.id }) else it.messages + PhoneMessage("$current-assistant", "assistant", finalReply.text, finalReply.cards, it.liveAttachments, steps = it.steps, commentary = finalReply.commentary, timeline = it.timeline, durationMs = it.activityDurationMs)) }
+                        if (finalReply != null) state.update { it.copy(liveText = "", liveAttachments = emptyList(), messages = if (it.messages.lastOrNull()?.let { m -> m.role == "assistant" && m.text == finalReply.text && m.cards == finalReply.cards } == true) it.messages.dropLast(1) + it.messages.last().copy(attachments = (it.messages.last().attachments + it.liveAttachments).distinctBy { a -> a.id }) else it.messages + PhoneMessage("$current-assistant", "assistant", finalReply.text, finalReply.cards, it.liveAttachments, steps = it.steps, commentary = finalReply.commentary, timeline = it.timeline, durationMs = it.activityDurationMs, plan = it.plan)) }
                         state.update { it.copy(error = r.optString("error").takeIf { e -> e != "null" } ?: "") }; break
                     }
                     delay(2000)

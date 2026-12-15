@@ -16,6 +16,11 @@ contextBridge.exposeInMainWorld('tutor', {
   action: (id, action) => ipcRenderer.invoke('tutor:action', id, action),
   sketch: (id, points) => ipcRenderer.invoke('tutor:sketch', id, points),
   interactive: on => ipcRenderer.send('tutor:interactive', on),
+  onAccent: callback => {
+    const handler = (_, accent) => callback(accent);
+    ipcRenderer.on('tutor:accent', handler);
+    return () => ipcRenderer.removeListener('tutor:accent', handler);
+  },
   onChanged: callback => {
     const handler = (_, board) => callback(board);
     ipcRenderer.on('tutor:changed', handler);

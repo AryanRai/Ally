@@ -184,3 +184,22 @@ it('retains the new device-chat account across changed defaults and reloads', as
     expect(deps.load).not.toHaveBeenCalled();
   } finally { route.mockRestore(); }
 });
+it('does not rebuild or rewrite polled history while the native revision is unchanged', async () => {
+  let revision = '1';
+  const deps = { list: vi.fn(async () => []), load: vi.fn(async () => ({ revision, messages: [{ role: 'assistant' as const, content: `Answer ${revision}`, timestamp: 2 }] })) };
+  const media = { dataUrls: vi.fn(() => []), markdown: vi.fn(() => []) };
+  const store = new WatchConversations(path.join(root, 'poll.json'), deps, {}, root, media as never);
+  const chat = store.create('claude', root, 'polled'); chat.sessionId = 's';
+  const write = vi.spyOn(fs, 'writeFileSync');
+  try {
+    expect((await store.history(chat))[0].text).toBe('Answer 1');
+    const rebuilds = media.markdown.mock.calls.length;
+    expect((await store.history(chat))[0].text).toBe('Answer 1');
+    expect(media.markdown.mock.calls.length).toBe(rebuilds);
+    expect(write).not.toHaveBeenCalled();
+    revision = '2';
+    expect((await store.history(chat))[0].text).toBe('Answer 2');
+    store.save();
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally { write.mockRestore(); }
+});

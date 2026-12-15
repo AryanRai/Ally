@@ -268,3 +268,24 @@ it('never recovers after turn submission is uncertain', async()=>{
  expect(recovery).not.toHaveBeenCalled();expect(events.at(-1)).toMatchObject({kind:'done',isError:true,error:expect.stringContaining('may already have been accepted')});
 });
 
+
+it.each(['receipt','timeout','restricted'])('handles a missing desktop pipe and a writer conflict: %s', async mode => {
+  const rpc = server(), events: AgentEvent[] = [];
+  rpc.request.mockImplementation(async (method: string, params?: any) => {
+    if (method === 'thread/resume') throw Error('thread already has an active writer');
+    if (method === 'thread/queue/add') {
+      if (mode === 'timeout') throw Error('timeout');
+      return { queuedSubmission: { id: 'queued', clientUserMessageId: params.clientUserMessageId } } as any;
+    }
+    return { config: {} } as any;
+  });
+  runCodexTurn({ ...opts, sessionId: 'same', codexDesktop: true, permission: mode === 'restricted' ? 'readonly' : 'full',
+    images: ['photo.png'] }, e => events.push(e), undefined, undefined, 'watch', undefined, true);
+  await flush();
+  const calls = rpc.request.mock.calls.map(([method]) => method);
+  expect(calls.filter(m => m === 'thread/queue/add')).toHaveLength(mode === 'restricted' ? 0 : 1);
+  expect(calls.some(m => ['turn/start', 'thread/fork', 'thread/start'].includes(m))).toBe(false);
+  if (mode === 'receipt') expect(rpc.request).toHaveBeenCalledWith('thread/queue/add', expect.objectContaining({
+    threadId: 'same', input: [{type:'text',text:'hello'}, {type:'localImage',path:'photo.png'}] }));
+  expect(events.at(-1)).toMatchObject({kind:'done', delivery: mode === 'receipt' ? 'accepted' : mode === 'timeout' ? 'uncertain' : 'not_sent'});
+});

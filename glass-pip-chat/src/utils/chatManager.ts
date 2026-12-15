@@ -1,3 +1,4 @@
+import type { AgentProvider } from '../types/agent';
 import { Chat, Message, ChatState } from '../types/chat';
 
 const CHAT_STORAGE_KEY = 'glass_pip_chats';
@@ -433,7 +434,7 @@ export class ChatManager {
   }
 
   /** Refresh a linked transcript without changing selection, drafts or its local title. */
-  syncAgentSession(chatId: string, provider: 'claude' | 'codex', sessionId: string, messages: Message[], cwd?: string): boolean {
+  syncAgentSession(chatId: string, provider: AgentProvider, sessionId: string, messages: Message[], cwd?: string): boolean {
     const chat = this.getChatById(chatId);
     if (!chat?.agent || chat.agent.provider !== provider || chat.agent.sessionId !== sessionId) return false;
     messages = retainUsage(chat.messages, messages);

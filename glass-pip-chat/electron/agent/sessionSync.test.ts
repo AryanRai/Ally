@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-vi.mock('./thumbs.js', () => ({ thumbnails: (images?: string[]) => images?.length ? images : undefined }));
+vi.mock('./thumbs.js', async () => { const { localImageDataUrl } = await vi.importActual<typeof import('./imageFile.js')>('./imageFile.js'); return { thumbnails: (images?: string[]) => images?.length ? images : undefined, localImageThumbnail: localImageDataUrl }; });
 import { loadAgentSession, listAgentSessions, mergeSessionRecords, rebuildCodexHistory } from './sessions';
 import { STALE_TURN_MS } from './sessionActivity';
 

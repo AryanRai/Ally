@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val appearance by model.state.collectAsState()
-            MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = appearance.look.palette.colors[1], onPrimary = Ink, background=Ink, onBackground=White, surfaceContainer=Panel, onSurface=White)) {
+            MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = appearance.look.colors[1], onPrimary = Ink, background=Ink, onBackground=White, surfaceContainer=Panel, onSurface=White)) {
             // Observe capture outside AmbientHost's lifecycle gate: dimming must
             // never hide the release target or interrupt an active orb recording.
             val capture by model.state.collectAsState()
@@ -162,7 +162,7 @@ private fun WatchApp(model: WatchViewModel, pulse: (Boolean) -> Unit, hasMic: ()
             dev.ally.device.MessageQueueStack(state.queue,state.queueChanging,state.queueError,model::queueChange,Modifier.weight(1f),compact=true)
             if(state.queue.items.isEmpty()) Text("Queue is empty",color=Muted,fontSize=12.sp)
         }
-        appearance -> AppearanceScreen(state.look, model::appearance, { appearance = false })
+        appearance -> AppearanceScreen(state.look, model::appearance, { appearance = false }, model::matchPc)
         settings -> SettingsScreen(model, state, { settings = false }, { settings = false; openChats() }, { appearance = true })
         pendingApproval != null -> ApprovalScreen(pendingApproval, state.answeringApproval, state.approvalError, model::answerApproval, access = { settings = true })
         chats -> ChatPicker(model, state, { chats = false }, { chats = false; quickChats = false; scope.launch { pager.scrollToPage(0) } })
@@ -170,7 +170,9 @@ private fun WatchApp(model: WatchViewModel, pulse: (Boolean) -> Unit, hasMic: ()
         textInput -> TextEntry(if(state.turnId != null) "Add input" else "Ask Ally", "What’s on your mind?", { text -> model.send(text); textInput = false }, { textInput = false }, state.turnId != null || state.externalRunning, state.inputMode, model::inputMode, state.chatId)
         else -> Box(Modifier.fillMaxSize().background(Ink)) {
             FlowBackdrop(state.look)
-            PresenceGlow(state.inputRecording || state.inputSending || state.phase in setOf(Phase.RECORDING, Phase.UPLOADING, Phase.THINKING), state.look)
+            // Lights while listening or while the reply is being written, not while the agent only thinks.
+            val writing = dev.ally.device.rememberTextGrowing(if (state.phase == Phase.THINKING || state.externalRunning) state.liveText else "")
+            PresenceGlow(state.inputRecording || state.phase == Phase.RECORDING || writing, state.look)
             HorizontalPager(pager, userScrollEnabled = state.phase != Phase.RECORDING && !state.inputRecording) { page ->
                 Box(Modifier.fillMaxSize().hierarchicalFocusGroup(pager.currentPage == page && !pager.isScrollInProgress)) {
                 if (page == 0) InputScreen(if(state.inputRecording) state.copy(phase=Phase.RECORDING,detail=state.inputStatus) else if(state.inputSending) state.copy(phase=Phase.UPLOADING,detail=state.inputStatus) else if(state.inputStatus.isNotBlank()) state.copy(detail=state.inputStatus) else state, micHint, start, model::finishRecording, model::cancelRecording,

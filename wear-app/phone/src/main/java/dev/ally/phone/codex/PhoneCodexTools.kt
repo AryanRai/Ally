@@ -111,7 +111,7 @@ internal class PhoneCodexTools(private val context:Context,private val chat:Stri
     private suspend fun desktop(a:JSONObject):JSONObject {
         check(DeviceLink.status.value=="Connected"){"PC is offline; desktop tools are unavailable"}
         val action=a.getString("action");val id=a.optString("chatId")
-        if(action in setOf("read","forward"))require(id.matches(Regex("(codex|claude):[\\w-]{8,100}"))){"Choose an exact desktop chat"}
+        if(action in setOf("read","forward"))require(dev.ally.device.ChatKey.valid(id)){"Choose an exact desktop chat"}
         val path=when(action){"list"->{val provider=a.optString("provider","codex");require(provider in setOf("codex","claude"));val offset=a.optInt("offset",0);require(offset in 0..100000);"/v1/chats?provider=$provider&offset=$offset"};"running"->"/v1/running";"read"->"/v1/chats/${URLEncoder.encode(id,"UTF-8")}";"forward"->"/v1/messages";else->error("Unsupported desktop operation")}
         val body=if(action=="forward"){
             check(permission()!="readonly"){"Read-only phone chat cannot hand off work"}

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ALLOWED_PROVIDERS, API_PROVIDER, codexThreadProvider } from './codexApi.js';
 import { accountWindows, codexAccounts, providerReportsLimit, structuredUsageLimit, useCodexProfile } from './codexAccounts.js';
 import { chatTitle } from './chatTitle.js';
@@ -51,7 +52,7 @@ export async function codexResumeConfig(rpc: CodexRpc, config: Record<string, un
 }
 
 /** Starts asynchronously so stop remains available even during initialization/resume. */
-export function runCodexTurn(opts: AgentRunOptions, emit: (event: AgentEvent) => void, binary?: string, interact?: AgentInteractionHandler, interactionSurface: 'watch' | 'desktop' = 'watch', recoverOwner?: (emit: (event: AgentEvent) => void) => { stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl): { stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl {
+export function runCodexTurn(opts: AgentRunOptions, emit: (event: AgentEvent) => void, binary?: string, interact?: AgentInteractionHandler, interactionSurface: 'watch' | 'desktop' = 'watch', recoverOwner?: (emit: (event: AgentEvent) => void) => { stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl, desktopUnavailable = false): { stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl {
   let recovered: ({ stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl) | undefined;
   let rpc: CodexRpc | undefined;
   let sessionId: string | undefined;
@@ -139,8 +140,33 @@ export function runCodexTurn(opts: AgentRunOptions, emit: (event: AgentEvent) =>
         if (stopped) { finish({ kind: 'done' }); return; }
         const resumeConfig = await codexResumeConfig(rpc, config, opts.codexApi ? API_PROVIDER : codexThreadProvider(sessionId!));
         if (finished || stopped) { finish({ kind: 'done' }); return; }
-        const resumed = await rpc.request('thread/resume', { threadId: sessionId, ...resumeConfig, excludeTurns: true });
-        priorEffort = resumed.reasoningEffort;
+        try {
+          const resumed = await rpc.request('thread/resume', { threadId: sessionId, ...resumeConfig, excludeTurns: true });
+          priorEffort = resumed.reasoningEffort;
+        } catch (failure) {
+          // The shared queue inherits desktop permissions. Never relax a restricted send.
+          if (!desktopUnavailable || !opts.codexDesktop || opts.permission !== 'full' || opts.codexApi ||
+              accountId !== 'default' || sessionId !== opts.sessionId || !/active writer/i.test(String(failure))) throw failure;
+          if (finished || stopped) { finish({ kind: 'done' }); return; }
+          const clientUserMessageId = randomUUID();
+          const input = [{ type: 'text', text: opts.prompt }, ...(opts.images ?? []).map(path => ({ type: 'localImage', path }))];
+          dispatched = true;
+          try {
+            const { queuedSubmission } = await rpc.request('thread/queue/add', { threadId: sessionId, input, clientUserMessageId });
+            if (!queuedSubmission?.id || queuedSubmission.clientUserMessageId !== clientUserMessageId) throw Error('Missing queue receipt');
+          } catch (error) {
+            const unsupported = error instanceof CodexRpcError && error.code === -32601;
+            finish({ kind: 'done', isError: true, delivery: unsupported ? 'not_sent' : 'uncertain',
+              error: unsupported ? 'This Codex version does not support queued messages. Your message was not sent.'
+                : 'Could not confirm delivery. Check the original chat’s queue in Codex before retrying.' });
+            return;
+          }
+          accepted = true;
+          finish({ kind: 'accepted', sessionId });
+          finish({ kind: 'text', phase: 'final_answer', text: 'Queued in the original Codex chat. If the chat is idle, start the queued message in Codex. Refresh here for the reply.' });
+          finish({ kind: 'done', delivery: 'accepted' });
+          return;
+        }
       } else {
         const created = await rpc.request('thread/start', { ...config, ephemeral: !!opts.ephemeral });
         sessionId = created.thread.id;

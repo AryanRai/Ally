@@ -1,18 +1,19 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useExternalSessions } from './useExternalSessions';
-import type { AgentSessionSummary } from '@/types/agent';
+import type { AgentProvider, AgentSessionSummary } from '@/types/agent';
 
 const original = window.pip;
 afterEach(() => { cleanup(); window.pip = original; vi.restoreAllMocks(); });
-const row = (provider: 'codex' | 'claude', id: string): AgentSessionSummary => ({ provider, id, title: id, createdAt: 1, updatedAt: 2 });
+const row = (provider: AgentProvider, id: string): AgentSessionSummary => ({ provider, id, title: id, createdAt: 1, updatedAt: 2 });
 function bridge(listSessions: ReturnType<typeof vi.fn>) {
   window.pip = { agent: { listSessions, runningSessions: vi.fn().mockResolvedValue([]), onSessionsChanged: vi.fn(() => vi.fn()) } } as any;
 }
 
 it('retains failed-provider rows while refreshing others, then accepts authoritative removals', async () => {
   let round = 0;
-  const list = vi.fn(async (provider: 'codex' | 'claude') => {
+  const list = vi.fn(async (provider: AgentProvider) => {
+    if (provider !== 'claude' && provider !== 'codex') return [];
     if (round === 1 && provider === 'codex') throw Error('Codex thread/list timed out');
     return round === 2 ? [] : [row(provider, `${provider}-${provider === 'codex' ? 0 : round}`)];
   });
@@ -32,12 +33,12 @@ it('coalesces focus/change/manual refreshes instead of opening overlapping list 
   const list = vi.fn(() => new Promise<AgentSessionSummary[]>(resolve => finish.push(resolve)));
   bridge(list);
   const { result } = renderHook(useExternalSessions);
-  expect(list).toHaveBeenCalledTimes(2);
+  expect(list).toHaveBeenCalledTimes(4);
   const first = result.current.refresh();
   expect(result.current.refresh()).toBe(first);
   window.dispatchEvent(new Event('focus'));
-  expect(list).toHaveBeenCalledTimes(2);
-  await act(async () => { finish[0]([row('claude', 'c')]); finish[1]([row('codex', 'mech')]); await first; });
+  expect(list).toHaveBeenCalledTimes(4);
+  await act(async () => { finish[0]([row('claude', 'c')]); finish[1]([row('codex', 'mech')]); finish[2]([]); finish[3]([]); await first; });
   expect(result.current.sessions.map(s => s.id)).toEqual(['c', 'mech']);
 });
 
@@ -56,8 +57,8 @@ it('does not start manual or event-driven scans after unmount', async () => {
 
 it('loads beyond eighty chats with native cursors, keeps older pages on refresh and retries a failed page', async () => {
   let fail = true;
-  const listSessionsPage = vi.fn(async (provider: 'codex' | 'claude', cursor?: string) => {
-    if (provider === 'claude') return { sessions: [] };
+  const listSessionsPage = vi.fn(async (provider: AgentProvider, cursor?: string) => {
+    if (provider !== 'codex') return { sessions: [] };
     const offset = Number(cursor ?? 0);
     if (offset === 30 && fail) throw Error('Temporary list failure');
     return { sessions: Array.from({ length: 30 }, (_, i) => row(provider, `s${offset + i}`)), nextCursor: offset < 60 ? String(offset + 30) : undefined };

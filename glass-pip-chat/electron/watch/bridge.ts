@@ -1,3 +1,6 @@
+import { cloudConnectorStatus, serverUrl } from '../chatsMcp/index.js';
+import { proxyCloudMcp } from '../chatsMcp/cloudConnector.js';
+import { readAntigravityDesktopActivity } from '../agent/antigravitySessions.js';
 import { codexDiscovery } from '../agent/codexDiscovery.js';
 import { NativeTurnStreams } from './nativeStream.js';
 import { interruptedSessions, RESUME_PROMPT } from '../agent/interrupted.js';
@@ -17,6 +20,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { startAgentRun, steerAgentRun, stopAgentRun, canStopAgentSession, stopAgentSession, changeAgentSessionAccess } from '../agent/runner.js';
 import { validateAccess, type AccessScope } from '../agent/access.js';
 import type { AgentConfig, AgentProvider, AgentPermission } from '../agent/types.js';
+import { DISCOVERY_PROVIDERS, isAgentProvider, parseChatKey } from '../agent/providers.js';
 import { WATCH_INSTRUCTIONS, type WatchReply } from './protocol.js';
 import { deviceReply } from './presentation.js';
 import { ensureSpeechRuntime, getSpeechRuntimeStatus } from '../speech/runtime.js';
@@ -24,13 +28,16 @@ import { WatchConversations, chatSummary } from './conversations.js';
 import { routeAssistant } from './assistantRouting.js';
 import { executionDestinationOffer, requirePcExecution } from './executionDestination.js';
 import { loadPerceptionSettings } from '../perception/settings.js';
-import { listRunningSessions, listSessionActivity, sessionActivityText } from '../agent/runningSessions.js';
+import { isManagedSessionRunning, listRunningSessions, listSessionActivity, sessionActivityText } from '../agent/runningSessions.js';
 import { assistantActivity, type AssistantActivityRow } from './assistantActivity.js';
 import { listCodexChats, loadCodexChat, repairCodexDeviceTitle } from '../agent/codexHistory.js';
-import { listAgentSessions, loadAgentSessionAsync } from '../agent/sessions.js';
+import { listAgentSessionsAsync, loadAgentSessionAsync } from '../agent/sessions.js';
 import { startWatchTransport, type WatchTransportConfig } from './transport.js';
 import { startCloudTunnel, type CloudTunnelConfig } from './cloudTunnel.js';
 import { WatchApprovals, watchPermission } from './approvals.js';
+import { attachLiveCallSocket, activeCallDevice } from './liveCallSocket.js';
+import { chiefThread } from '../chief/thread.js';
+import { liveKitConfig, liveKitToken } from '../calls/livekitToken.js';
 import { attachSpeechSocket } from './speechSocket.js';
 import { transcribeAudioRequest } from './transcription.js';
 import { speechSettings } from '../speech/settings.js';
@@ -80,7 +87,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
   const media = new DeviceMedia(path.join(app.getPath('userData'), 'device-attachments'));
   const transfers = new TransferStore(path.join(app.getPath('userData'), 'device-transfers'), media);
   const conversations = new WatchConversations(path.join(app.getPath('userData'), 'watch-chats.json'), {
-    list: async (provider, limit) => provider === 'codex' ? listCodexChats(limit) : listAgentSessions(provider, limit),
+    list: async (provider, limit) => provider === 'codex' ? listCodexChats(limit) : listAgentSessionsAsync(provider, limit),
     load: async (provider, id) => provider === 'codex' ? loadCodexChat(id) : await loadAgentSessionAsync(provider, id),
   }, config.sessions, getConfig().defaultCwd, media);
   const getConversation = async (id: string) => {
@@ -258,8 +265,8 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         turn.progress = updateProgress(turn.progress ?? [], event, output, turn.nativeStudy !== undefined);
         if (turn.nativeStudy !== undefined && chat.sessionId && event.kind !== 'done') liveStudyReplies.publish({ key: `${chat.provider}:${chat.sessionId}`, id: turn.id, question: turn.transcript, text: output, working: true, activity: turn.activity, startedAt: turn.startedAt });
         if (event.kind === 'done') { turn.delivery = event.delivery ?? turn.delivery ?? (event.isError ? 'uncertain' : 'accepted'); finish(turn, event.stopped ? 'Stopped by you' : event.isError ? event.error ?? 'Agent failed' : undefined, output, hasPhase ? finalOutput : output); }
-      }, turn.provider === 'codex' ? agent.codexPath : agent.claudePath,
-      turn.provider === 'codex' ? (method, params, signal) => approvals.request(turn.id, method, params, signal,
+      }, turn.provider === 'codex' ? agent.codexPath : turn.provider === 'claude' ? agent.claudePath : undefined,
+      turn.provider === 'codex' || turn.provider === 'claude' ? (method, params, signal) => approvals.request(turn.id, method, params, signal,
         [...media.dataUrls(approvalImageUrls(params), 'Confirmation screenshot'), ...turn.steps.flatMap(step => step.attachments ?? []).slice(-3)].slice(0, 6), `${chat.provider}:${chat.sessionId || chat.id}`) : undefined);
       turn.runId = runId;
       if (closed || turns.get(turn.id)?.status === 'error') stopAgentRun(runId);
@@ -294,6 +301,9 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         await steerExternalDesktopChat(chat.sessionId, queuedPrompt(item), item.id, item.images);
         return;
       }
+    } else if (chat.provider === 'antigravity' && chat.sessionId) {
+      const activity = await readAntigravityDesktopActivity(chat.sessionId);
+      if (!activity || activity.running) throw queueUnavailable('Waiting for Antigravity to finish or reconnect.');
     } else if ((await listRunningSessions()).some(s => s.provider === chat.provider && s.id === chat.sessionId)) {
       throw queueUnavailable('Send now is unavailable on this connection. Wait for the current response.');
     }
@@ -314,6 +324,15 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         if (closed || messageQueue.managed(key)) continue;
         const chat = await conversations.get(key).catch(() => undefined);
         if (!chat || [...turns.values()].some(t => t.chatId === chat.id && t.status === 'thinking')) continue;
+        if (chat.provider === 'antigravity' && chat.sessionId) {
+          const activity = await readAntigravityDesktopActivity(chat.sessionId);
+          if (!activity || activity.running) continue;
+          const item = messageQueue.claim(key);
+          if (!item) continue;
+          try { await dispatchQueued(key, item); messageQueue.sent(key, item.id); }
+          catch (error) { messageQueue.fail(key, item.id, (error as Error).message, (error as Error).name !== 'QueueUnavailable'); }
+          continue;
+        }
         if (chat.provider !== 'codex' || !chat.sessionId || !getConfig().codexDesktop) continue;
         const activity = await readDesktopActivity(chat.sessionId);
         if (!activity?.idle) {
@@ -342,8 +361,8 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
             detail: turn.status === 'thinking' ? turn.activity : turn.error || 'Response completed' });
         }
         for(const receipt of (await discoveryReadStates()).filter(r=>r.unread)) {
-          const match=/^(codex|claude):([\w-]+)$/.exec(receipt.key); if(!match) continue;
-          const provider=match[1] as AgentProvider, sessionId=match[2];
+          const parsed=parseChatKey(receipt.key); if(!parsed) continue;
+          const provider=parsed.provider, sessionId=parsed.id;
           if(rows.some(r=>r.provider===provider && (r.sessionId===sessionId || r.id===sessionId))) continue;
           const chat=conversations.activitySession(provider,sessionId);
           if(!chat && provider !== 'codex') warmActivityTitle(provider,sessionId);
@@ -354,8 +373,20 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
   const accessChanging = new Set<string>();
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.url?.startsWith('/mcp/')) {
+        if (!config.cloudTunnel?.enabled || !cloudConnectorStatus().enabled) { res.writeHead(404).end(); return; }
+        proxyCloudMcp(req, res, serverUrl());
+        return;
+      }
       if (req.headers.origin || !authorized(req.headers.authorization, config.token)) { send(res, 401, { error: 'Pair Ally from the desktop first' }); return; }
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (req.method === 'GET' && url.pathname === '/v1/calls/token') {
+        // LiveKit transport for calls, when configured on the PC; otherwise devices use /v1/calls/live.
+        const lk = liveKitConfig();
+        if (!lk) { send(res, 404, { error: 'LiveKit is not configured on this PC. Calls use the bridge.', fallback: '/v1/calls/live' }); return; }
+        try { send(res, 200, liveKitToken(lk, url.searchParams.get('device') ?? 'phone')); } catch { send(res, 400, { error: 'Unknown device' }); }
+        return;
+      }
       if (url.pathname === '/v1/audio-mute' && req.method === 'GET') { send(res, 200, outputMute()); return; }
       if (url.pathname === '/v1/audio-mute' && req.method === 'POST') {
         const chunks: Buffer[] = []; let size = 0;
@@ -401,7 +432,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         const parts: Buffer[] = []; let size = 0;
         for await (const part of req) { size += part.length; if (size > 4096) { send(res, 413, { error: 'Selection is too large' }); return; } parts.push(part); }
         const input = JSON.parse(Buffer.concat(parts).toString('utf8'));
-        if (!['codex', 'claude'].includes(input.provider) || !['readonly', 'edit', 'full'].includes(input.permission) || typeof input.version !== 'string') throw Error('Invalid chat selection');
+        if (!isAgentProvider(input.provider) || !['readonly', 'edit', 'full'].includes(input.permission) || typeof input.version !== 'string') throw Error('Invalid chat selection');
         const chat = await conversations.get(input.chatId);
         if (chat.provider !== input.provider) throw Error('Selected chat engine does not match');
         send(res, 200, chatSelection.set({ chatId: chat.id, provider: chat.provider, sessionId: chat.sessionId, title: chat.title, cwd: chat.cwd, permission: input.permission }, input.version, 'notch'));
@@ -416,7 +447,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         let input: { text?: unknown };
         try { input = JSON.parse(Buffer.concat(chunks).toString()); } catch { send(res, 400, { error: 'Invalid JSON' }); return; }
         if (!input || typeof input.text !== 'string' || !input.text.trim() || input.text.length > 12000) { send(res, 400, { error: 'Add a spoken message (up to 12000 characters)' }); return; }
-        const lists = await Promise.allSettled([conversations.list('codex'), conversations.list('claude')]);
+        const lists = await Promise.allSettled(DISCOVERY_PROVIDERS.map(p => conversations.list(p)));
         const candidates = lists.flatMap(r => r.status === 'fulfilled' ? r.value.chats : [])
           .filter(c => c.title !== 'New watch chat').sort((a, b) => b.updatedAt - a.updatedAt)
           .map(c => ({ ...c, preview: conversations.routingPreview(c.id) }));
@@ -506,7 +537,15 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
       if (req.method === 'GET' && url.pathname === '/v1/status') {
         const voice = await getSpeechRuntimeStatus();
         const voiceDetail = voice.ready ? 'Hold to talk' : voice.state === 'loading' || voice.state === 'starting' ? 'Voice model loading · text ready' : 'Voice unavailable · reconnect on desktop';
-        send(res, 200, { connected: true, assistantRouting: true, assistantActivity: true, messageQueue: true, inputAttachments: true, voiceAvailable: speechSettings().cloud || voice.ready, liveSpeech: speechSettings().cloud, voiceState: voice.state, voiceDetail, providers: ['codex', 'claude'], context: 'Selected chat', permission: 'per-chat', approvals: ['codex'], attachments: { maxFileBytes: MAX_ATTACHMENT, maxFiles: 6, maxTotalBytes: 40 * 1024 * 1024 } }); return;
+        send(res, 200, { connected: true, assistantRouting: true, assistantActivity: true, messageQueue: true, inputAttachments: true, voiceAvailable: speechSettings().cloud || voice.ready, liveSpeech: speechSettings().cloud, voiceState: voice.state, voiceDetail, providers: [...DISCOVERY_PROVIDERS], context: 'Selected chat', permission: 'per-chat', approvals: ['codex'], attachments: { maxFileBytes: MAX_ATTACHMENT, maxFiles: 6, maxTotalBytes: 40 * 1024 * 1024 } }); return;
+      }
+      if (req.method === 'GET' && url.pathname === '/v1/chief/thread') {
+        const before = Number(url.searchParams.get('before')) || Infinity;
+        const limit = Number(url.searchParams.get('limit')) || 200;
+        // A delegated task Ally no longer runs (e.g. after a restart) never wrote its end; show it as stopped.
+        const entries = (chiefThread()?.read(limit, before) ?? []).map(e => e.kind === 'task' && e.state === 'running' && Date.now() - e.at > 15_000
+          && !isManagedSessionRunning(e.chatId.slice(0, e.chatId.indexOf(':')) as AgentProvider, e.chatId.slice(e.chatId.indexOf(':') + 1)) ? { ...e, state: 'stopped' as const } : e);
+        send(res, 200, { entries, inCall: activeCallDevice() ?? null }); return;
       }
       if (req.method === 'GET' && url.pathname === '/v1/greeting') {
         send(res, 200, { greeting: sharedGreeting() }); return;
@@ -526,11 +565,11 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         let receipt: any;
         try { receipt = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { send(res, 400, { error: 'Invalid read receipt' }); return; }
         const { key, revision } = receipt;
-        const match = typeof key === 'string' && /^(codex|claude):([\w-]{1,200})$/.exec(key);
-        if (!match || typeof revision !== 'string' || revision.length > 80) { send(res, 400, { error: 'Invalid read receipt' }); return; }
-        if (match[1] === 'codex') await reconcileNativeUnread(match[2]);
-        const accepted = acknowledgeUnread(match[1] as AgentProvider, match[2], revision);
-        if (accepted && match[1] === 'codex') acknowledgeNativeUnread(match[2]);
+        const parsed = typeof key === 'string' ? parseChatKey(key) : undefined;
+        if (!parsed || typeof revision !== 'string' || revision.length > 80) { send(res, 400, { error: 'Invalid read receipt' }); return; }
+        if (parsed.provider === 'codex') await reconcileNativeUnread(parsed.id);
+        const accepted = acknowledgeUnread(parsed.provider, parsed.id, revision);
+        if (accepted && parsed.provider === 'codex') acknowledgeNativeUnread(parsed.id);
         send(res, 200, { accepted }); return;
       }
       if (req.method === 'GET' && url.pathname === '/v1/running') {
@@ -538,7 +577,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
       }
       if (req.method === 'GET' && url.pathname === '/v1/chats') {
         const provider = url.searchParams.get('provider');
-        if (provider !== 'codex' && provider !== 'claude') { send(res, 400, { error: 'Choose an engine' }); return; }
+        if (!isAgentProvider(provider)) { send(res, 400, { error: 'Choose an engine' }); return; }
         const offset = Math.max(0, Math.min(100000, Number(url.searchParams.get('offset')) || 0));
         send(res, 200, await conversations.list(provider, offset)); return;
       }
@@ -697,7 +736,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
       let permission: AgentPermission;
       try { permission = watchPermission(audio ? url.searchParams.get('permission') : message.permission); }
       catch { send(res, 400, { error: 'Invalid chat permission' }); return; }
-      if (!['codex', 'claude'].includes(provider) || typeof requestId !== 'string' || !/^[\w-]{1,80}$/.test(requestId)) { send(res, 400, { error: 'Invalid engine or request ID' }); return; }
+      if (!isAgentProvider(provider) || typeof requestId !== 'string' || !/^[\w-]{1,80}$/.test(requestId)) { send(res, 400, { error: 'Invalid engine or request ID' }); return; }
       if (url.pathname === '/v1/chats') {
         send(res, 200, { chat: chatSummary(conversations.create(provider, getConfig().defaultCwd, requestId)) }); return;
       }
@@ -716,7 +755,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
         message.text = RESUME_PROMPT;
       }
       if (!audio && message.queueAfterCurrent === true) {
-        if (provider !== 'codex' || !getConfig().codexDesktop || !chat.sessionId) { send(res, 409, { error: 'Queueing an external chat needs the Codex desktop connection. Your draft is kept.' }); return; }
+        if (!chat.sessionId || (provider !== 'antigravity' && (provider !== 'codex' || !getConfig().codexDesktop))) { send(res, 409, { error: 'Queueing an external chat needs the Codex desktop connection. Your draft is kept.' }); return; }
         try { const queue = enqueue(chat, message, permission); send(res, 202, { id: requestId, chatId: chat.id, queued: true, queue }); }
         catch (error) { send(res, 400, { error: (error as Error).message }); }
         return;
@@ -757,6 +796,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
     } catch (error) { if (!res.headersSent) send(res, 500, { error: error instanceof Error ? error.message : 'Bridge error' }); }
   });
   server.requestTimeout = 120000;
+  const stopCalls = attachLiveCallSocket(server, header => authorized(header, config.token));
   const stopSpeech = attachSpeechSocket(server, header => authorized(header, config.token));
   const stopDevices = attachDeviceSocket(server, header => authorized(header, config.token), activitySnapshot);
   server.maxConnections = 20;
@@ -765,7 +805,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
     console.log(`Ally watch bridge listening on localhost:${config.port}`);
     if (!closed && config.cloudTunnel) stopCloudTunnel = startCloudTunnel(config.cloudTunnel, app.getPath('userData'));
   });
-  return () => { closed = true; stopNativeStudyTools(); nativeStreams.close(); clearInterval(queueTimer); messageQueue.setFallback(undefined); stopInteractionWait(); stopDevices(); stopSpeech(); stopCloudTunnel?.(); transport?.stop(); for (const timer of timeouts.values()) clearTimeout(timer); for (const t of turns.values()) { approvals.cancel(t.id); if (t.status === 'thinking' && t.runId) stopAgentRun(t.runId); } server.close(); server.closeAllConnections(); };
+  return () => { closed = true; stopNativeStudyTools(); nativeStreams.close(); clearInterval(queueTimer); messageQueue.setFallback(undefined); stopInteractionWait(); stopDevices(); stopCalls(); stopSpeech(); stopCloudTunnel?.(); transport?.stop(); for (const timer of timeouts.values()) clearTimeout(timer); for (const t of turns.values()) { approvals.cancel(t.id); if (t.status === 'thinking' && t.runId) stopAgentRun(t.runId); } server.close(); server.closeAllConnections(); };
 }
 
 

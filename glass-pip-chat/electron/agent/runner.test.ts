@@ -10,6 +10,15 @@ const robot = {
 };
 
 describe('robot MCP servers', () => {
+  it('names a new Claude session up front and resumes an existing one instead', () => {
+    const base = { provider: 'claude' as const, prompt: 'hi', cwd: '.' };
+    const fresh = claudeArgs({ ...base, newSessionId: 'n1' }, {});
+    expect(fresh[fresh.indexOf('--session-id') + 1]).toBe('n1');
+    const resumed = claudeArgs({ ...base, sessionId: 's1', newSessionId: 'n1' }, {});
+    expect(resumed).not.toContain('--session-id');
+    expect(resumed[resumed.indexOf('--resume') + 1]).toBe('s1');
+    expect(claudeArgs({ ...base, newSessionId: 'n1', ephemeral: true }, {})).not.toContain('--session-id');
+  });
   it('allows capability-bound drawings in readonly chats without allowing forwarding or file writes', () => {
     setEndpoint({ port: 18767, token: 'f'.repeat(48) });
     try {

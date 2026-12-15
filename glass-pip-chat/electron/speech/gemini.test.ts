@@ -8,6 +8,8 @@ afterEach(() => vi.useRealTimers());
 it('uses a fixed Vertex endpoint with project-scoped models, never API keys in URLs', () => {
   expect(geminiLiveUrl(settings)).toBe('wss://aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent');
   expect(() => geminiLiveUrl({ ...settings, project: '../other' })).toThrow();
+  expect(geminiLiveUrl(settings, 'us-central1')).toBe('wss://us-central1-aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent');
+  expect(() => geminiLiveUrl(settings, 'evil.com/x')).toThrow();
   expect(() => geminiLiveUrl({ ...settings, geminiLocation: 'attacker.invalid' as any })).toThrow();
 });
 it('queues initial audio until ready, previews hypotheses and commits only finalized words', async () => {

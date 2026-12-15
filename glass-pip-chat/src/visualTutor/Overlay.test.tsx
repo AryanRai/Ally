@@ -14,6 +14,19 @@ async function mount(initial = board) {
   return { api, changed };
 }
 describe('visual teaching overlay', () => {
+  it('themes the accent, sketch pen and cursor from the shared palette, keeping agent mark colors', async () => {
+    let accent: (value: string) => void = () => {};
+    window.tutor = { overlay: vi.fn().mockResolvedValue({ board: { ...board, sketching: true, sketches: [{ id: 'sketch-1', kind: 'polyline', color: 'amber', points: [{ x: 1, y: 1 }, { x: 9, y: 9 }] }] }, screenshot: '', accent: '#F72585' }), action: vi.fn(), sketch: vi.fn(), interactive: vi.fn(), onChanged: vi.fn(() => () => {}), onAccent: vi.fn(callback => { accent = callback; return () => {}; }) };
+    const { container } = await act(async () => render(<Overlay />));
+    expect(document.documentElement.style.getPropertyValue('--tutor-accent')).toBe('#F72585');
+    expect(container.querySelector('polyline')?.closest('g')?.getAttribute('stroke')).toBe('#F72585');
+    expect(container.querySelector('rect')?.closest('g')?.getAttribute('stroke')).toBe('#70f0c0');
+    expect((screen.getByLabelText('Sketch on screen') as HTMLElement).style.cursor).toContain(encodeURIComponent('#F72585'));
+    act(() => accent('not-a-color'));
+    expect(document.documentElement.style.getPropertyValue('--tutor-accent')).toBe('#F72585');
+    act(() => accent('#FFB347'));
+    expect(container.querySelector('polyline')?.closest('g')?.getAttribute('stroke')).toBe('#FFB347');
+  });
   it('rejects a late older board snapshot after a newer lesson update',async()=>{
     const {changed}=await mount(board);
     const newer={...board,revision:20,steps:[{...board.steps[0],title:'Current explanation'}]};

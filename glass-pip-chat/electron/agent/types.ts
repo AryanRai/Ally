@@ -1,6 +1,6 @@
 // Types shared by the Electron agent runner and the renderer (src/types/agent.ts re-exports them).
 
-export type AgentProvider = 'claude' | 'codex';
+export type AgentProvider = 'claude' | 'codex' | 'antigravity' | 'grok';
 export type AgentPermission = 'full' | 'edit' | 'readonly';
 export type AgentInteractionHandler = (method: string, params: any, signal: AbortSignal) => Promise<unknown>;
 
@@ -23,11 +23,15 @@ export interface AgentRunOptions {
   title?: string;
   provider: AgentProvider;
   /** Stable profile; never changes for an existing thread. */
+  /** Claude Code account profile (CLAUDE_CONFIG_DIR); history is shared across profiles. */
+  claudeAccountId?: string;
   codexAccountId?: string;
   prompt: string;
   cwd: string;
   /** Agent session to resume; omit to start a new one */
   sessionId?: string;
+  /** Claude only: the id to give a new session (set by startAgentRun). */
+  newSessionId?: string;
   /** Model alias/slug; 'default' or empty uses the agent's own default */
   model?: string;
   /** Per-turn Study effort; restore the chat's prior setting after the turn. */

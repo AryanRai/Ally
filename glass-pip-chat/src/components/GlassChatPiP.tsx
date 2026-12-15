@@ -1,18 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
 import { ThemeUtils } from '../utils/themeUtils';
 import { useAgentGreeting } from '../hooks/useAgentGreeting';
 import { useNotchPreview } from '../hooks/useNotchPreview';
+import { useTextGrowing } from '../hooks/useTextGrowing';
 import { useLiveStudyReply } from '../hooks/useLiveStudyReply';
 import { SettingsManager } from '../utils/settingsManager';
 import type { AppSettings } from '../types/settings';
 import type { Segment } from '../types/chat';
-import type { AgentPermission } from '../types/agent';
+import type { AgentPermission, AgentProvider } from '../types/agent';
 
 import { useWindowManagement } from '../hooks/useWindowManagement';
 import { useWindowSizing } from '../hooks/useWindowSizing';
 import ExpandedChatSurface from './chat/ExpandedChatSurface';
+import ChiefPanel from './chief/ChiefPanel';
+import CallScreen, { formatDuration } from './call/CallScreen';
+import { useLiveCall } from '@/hooks/useLiveCall';
 import { useContextMonitoring } from '../hooks/useContextMonitoring';
 import { useSpeechService } from '../hooks/useSpeechService';
 import { useEditState } from '../hooks/useEditState';
@@ -29,7 +33,6 @@ import { useExternalSessions } from '../hooks/useExternalSessions';
 import { useSharedChatSelection } from '../hooks/useSharedChatSelection';
 import { AGENT_MODEL_PREFIX } from '../types/agent';
 
-import FlowField, { FlowFieldState } from './FlowField';
 import WindowGlow from './glow/WindowGlow';
 import type { OrbMood } from './glow/EnergyOrb';
 import type { RobotPulse, RobotStatus } from './glow/RobotAvatar';
@@ -48,7 +51,7 @@ import VisualTutorControls from './visualTutor/VisualTutorControls';
 import CircleSelectionControls from './visualTutor/CircleSelectionControls';
 import { meetingReply } from './chat/CollapsedMeetingControls';
 import ExpandedHeader from './chat/ExpandedHeader';
-import ChatInput from './chat/ChatInput';
+import ChatInput, { type ChatAttachment } from './chat/ChatInput';
 import CodexAccountControl from './chat/CodexAccountControl';
 import MessageQueueStack from './chat/MessageQueueStack';
 import ChatMessage, { AgentReply } from './chat/ChatMessage';
@@ -96,6 +99,17 @@ export default function GlassChatPiP() {
   const setQuickInput = setInput;
   const [inputHistory, setInputHistory] = useState<string[]>([]);
   const [showSettings, setShowSettings] = useState(false);
+  // Chief of Staff and live calls (one call shared across desktop, phone and watch)
+  const [chiefOpen, setChiefOpen] = useState(false);
+  const [callOpen, setCallOpen] = useState(false);
+  const [videoOnConnect, setVideoOnConnect] = useState(false);
+  const call = useLiveCall();
+  const startCall = useCallback((video = false) => { setCallOpen(true); setVideoOnConnect(video); void call.start(); }, [call.start]);
+  useEffect(() => {
+    if (videoOnConnect && call.status === 'live') { setVideoOnConnect(false); void call.toggleShare('camera'); }
+  }, [videoOnConnect, call.status, call.toggleShare]);
+  useEffect(() => window.pip?.chief?.onJoinCall?.(() => { setChiefOpen(true); startCall(false); }), [startCall]);
+  const inCall = call.status === 'connecting' || call.status === 'live';
   const [showModelSelector, setShowModelSelector] = useState(false);
   const [showSpeechControls, setShowSpeechControls] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(true);
@@ -143,6 +157,9 @@ export default function GlassChatPiP() {
   useEffect(() => { void window.pip?.circle?.setChat?.(activeChat?.id, activeChat?.title).catch(() => {}); }, [activeChat?.id, activeChat?.title]);
   const greeting = useAgentGreeting(conversation.provider, conversation.modelName);
   const lastMessage = messages.at(-1);
+  // Glow follows the answer being written, not the whole turn: thinking and tool calls stay dark.
+  const streamedText = currentResponse || (externalWorking && lastMessage?.role === 'assistant' ? lastMessage.content : '');
+  const writing = useTextGrowing(streamedText) && (activeIsWorking || externalWorking);
   useNotchPreview(
     appSettings.notch?.livePreview !== false,
     activeIsWorking || externalWorking,
@@ -159,8 +176,8 @@ export default function GlassChatPiP() {
 
   // ---- Sending -------------------------------------------------------------
 
-  const handleSend = async (messageInput?: string, fromQuickInput = false, mode: 'auto' | 'steer' | 'queue' = 'queue') => {
-    const text = (messageInput ?? (fromQuickInput ? quickInput : input)).trim();
+  const handleSend = async (messageInput?: string, fromQuickInput = false, mode: 'auto' | 'steer' | 'queue' = 'queue', attachments?: ChatAttachment[]) => {
+    const text = (messageInput ?? (fromQuickInput ? quickInput : input)).trim() || (attachments?.length ? 'Take a look at the attached.' : '');
     if (!text) return;
     if (preparingScreen.current) return;
     const midTurn = activeIsWorking || externalWorking;
@@ -188,7 +205,7 @@ export default function GlassChatPiP() {
     if (includeClipboard) context.clearNewContextFlag();
     const result = tutor.board?.presentation === 'study' && !midTurn
       ? await tutor.study(includeClipboard ? `Context (from my clipboard):\n${context.contextData.clipboard}\n\n${text}` : text, activeIsWorking || externalWorking)
-      : await conversation.send(tutor.decorate(text), 'text', { mode, image: attachment.image, context: includeClipboard ? context.contextData.clipboard : undefined });
+      : await conversation.send(tutor.decorate(text), 'text', { mode, image: attachment.image, attachments, context: includeClipboard ? context.contextData.clipboard : undefined });
     if (result?.error) {
       setScreenNotice(result.error);
       // Preserve anything typed meanwhile; a failure also keeps a saved copy per chat.
@@ -332,13 +349,6 @@ export default function GlassChatPiP() {
   // ---- Visual state ----------------------------------------------------------
 
   const toolRunning = streamingSegments.some(s => s.type === 'tool' && s.toolExecution?.status === 'executing');
-  const backdropState = useMemo((): FlowFieldState => {
-    if (isTyping && toolRunning) return 'tool_executing';
-    if (isTyping && thinkingText) return 'thinking';
-    if (isTyping) return 'streaming';
-    if (speech.droidModeEnabled && speech.isSpeaking) return 'speaking';
-    return 'idle';
-  }, [isTyping, toolRunning, thinkingText, speech.droidModeEnabled, speech.isSpeaking]);
 
   // Seeing or hearing: voice input, a circled screenshot being looked at, or a
   // perception / image tool running. The orb morphs into the robot for these.
@@ -452,10 +462,9 @@ export default function GlassChatPiP() {
         )}
         style={{ width: '100%', height: '100%' }}
       >
-        <FlowField state={backdropState} />
         <PendingDecisionOverlay excludeChatId={sessionKey}/>
         {/* Orbit Mary's panel glow: while the agent works and while you type */}
-        <WindowGlow agentWorking={isTyping || externalWorking} userTyping={!!(state.collapsed ? quickInput : input).trim()} />
+        <WindowGlow agentWorking={writing} userTyping={!!(state.collapsed ? quickInput : input).trim()} />
 
         {!state.collapsed && (
           <div className={cn('chat-sidebar', sidebarCollapsed && 'collapsed')}>
@@ -483,11 +492,33 @@ export default function GlassChatPiP() {
               loadingSessions={external.loading}
               onLoadMoreSessions={() => void external.loadMore()}
               onOpenAgentSession={session => void conversation.openSession(session).then(external.refresh)}
+              onOpenChief={() => setChiefOpen(open => !open)}
+              onCallChief={() => startCall(false)}
+              chiefActive={chiefOpen}
+              callDevice={inCall && !call.elsewhere ? "this PC" : call.elsewhere}
             />
           </div>
         )}
 
-        <div className="flex-1 flex flex-col min-h-0 min-w-0 chat-main-area">
+        <div className="relative flex-1 flex flex-col min-h-0 min-w-0 chat-main-area">
+          {inCall && !callOpen && (
+            <button type="button" onClick={() => setCallOpen(true)} className="relative z-30 flex h-8 shrink-0 items-center justify-center gap-2 bg-emerald-600/90 text-xs font-medium text-white hover:bg-emerald-500">
+              <span className="size-1.5 animate-pulse rounded-full bg-white" />
+              {call.status === 'live' ? `Call with Ally · ${formatDuration(Date.now() - call.startedAt)}` : 'Calling Ally…'} · Tap to return
+            </button>
+          )}
+          {chiefOpen && !state.collapsed && (
+            <div className="absolute inset-0 z-20 bg-[#0c0c0d]/90 backdrop-blur-2xl backdrop-saturate-150">
+              <ChiefPanel inCall={inCall} onClose={() => setChiefOpen(false)} onCall={startCall}
+                onOpenChat={(provider, id) => {
+                  setChiefOpen(false);
+                  const saved = chats.chats.find(c => c.agent?.provider === provider && (c.agent.sessionId === id || c.agent.originalSessionId === id));
+                  if (saved) selectChat(saved.id);
+                  else void conversation.openSession({ id, provider: provider as AgentProvider, title: 'Agent chat', createdAt: Date.now(), updatedAt: Date.now() });
+                }} />
+            </div>
+          )}
+          {callOpen && <CallScreen call={call} onMinimize={() => { setCallOpen(false); if (!inCall) setVideoOnConnect(false); }} />}
           {/* Header */}
           <div
             className={cn(
@@ -501,7 +532,7 @@ export default function GlassChatPiP() {
               <CollapsedHeader
                 readerChatId={activeChat?.id}
                 onOpenAgent={async row => {
-                  const sessionId = row.sessionId ?? row.id.replace(/^(codex|claude):/, '');
+                  const sessionId = row.sessionId ?? row.id.replace(/^(codex|claude|antigravity|grok):/, '');
                   const saved = chats.chats.find(c => c.agent?.provider === row.provider && (c.agent.sessionId === sessionId || c.agent.originalSessionId === sessionId));
                   if (saved) selectChat(saved.id);
                   else await conversation.openSession({ id: sessionId, provider: row.provider, title: row.title, createdAt: row.createdAt, updatedAt: row.updatedAt });
@@ -591,6 +622,8 @@ export default function GlassChatPiP() {
                 size={state.size}
                 showSpeechControls={showSpeechControls}
                 onSpeechToggle={() => setShowSpeechControls(!showSpeechControls)}
+                messages={messages}
+                agentLabel={agentProps.label}
               />
             )}
           </div>
@@ -666,8 +699,9 @@ export default function GlassChatPiP() {
                   ref={inputRef}
                   input={input}
                   setInput={setInput}
-                  onSend={(mode) => handleSend(undefined, false, mode)}
+                  onSend={(mode, attachments) => handleSend(undefined, false, mode, attachments)}
                   isTyping={isTyping || externalWorking}
+                  writing={writing}
                   workingStatus={conversation.inputStatus || (externalWorking ? externalStatus : activeIsWorking ? workingStatus : `${workingStatus} · ${runningChatTitle}`)}
                   stopDisabledReason={externalWorking && !conversation.canStop ? `Running in the ${externalApp} app. Stop it there.` : undefined}
                   onStop={conversation.stop}

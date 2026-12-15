@@ -7,6 +7,7 @@ import { AGENT_LABEL, AGENT_MODEL_PREFIX, AgentPermission, AgentSessionSummary, 
 import { useAgentChat } from './useAgentChat';
 import type { ChatsApi } from './useChats';
 import { sessionMessages, useSessionSync } from './useSessionSync';
+import type { ChatAttachment } from '../../electron/ipc/attachments';
 
 const MODEL_KEY = 'ally-agent-model';
 const TRANSCRIPT_HANDOFF_CHARS = 12000;
@@ -174,23 +175,27 @@ export function useAgentConversation({ chats, robotMode, onSentence }: Options) 
   const send = useCallback(async (
     text: string,
     source: 'text' | 'speech' | 'circle' = 'text',
-    extras: { mode?: 'auto' | 'steer' | 'queue'; context?: string; image?: { path: string; thumbnail: string } } = {},
+    extras: { mode?: 'auto' | 'steer' | 'queue'; context?: string; image?: { path: string; thumbnail: string }; attachments?: ChatAttachment[] } = {},
   ) => {
     const { context, image } = extras;
     const chat = chats.activeChat;
     if (!chat || !text.trim()) return;
+    const attachedImages = (extras.attachments ?? []).filter(a => a.kind === 'image');
+    const files = (extras.attachments ?? []).filter(a => a.kind !== 'image').map(a => ({ name: a.name, path: a.path, size: a.size }));
+    const withFiles = (prompt: string) => files.length ? `${prompt}\n\nAttached files (read them from disk):\n${files.map(f => `- ${f.path}`).join('\n')}` : prompt;
+    const hasImages = !!image || attachedImages.length > 0;
     if (externalRunning && !busy.current.has(chat.id) && chat.agent?.sessionId) {
       const intent = extras.mode === 'steer' ? 'steer' : 'queue';
       const key = JSON.stringify([chat.id, text, intent]);
       const requestId = externalRequests.current.get(key) ?? crypto.randomUUID();
       externalRequests.current.set(key, requestId);
       try {
-        if (image) throw new Error('External input accepts text. Send the image after this response.');
-        const mode = await window.pip.agent!.sessionInput(chat.agent.provider, chat.agent.sessionId, context ? `Context (from my clipboard):\n${context}\n\n${text}` : text, requestId, intent);
+        if (hasImages) throw new Error('External input accepts text. Send the image after this response.');
+        const mode = await window.pip.agent!.sessionInput(chat.agent.provider, chat.agent.sessionId, withFiles(context ? `Context (from my clipboard):\n${context}\n\n${text}` : text), requestId, intent);
         externalRequests.current.delete(key);
         chats.setSendFailure(chat.id);
         updateLive(chat.id, { inputStatus: mode === 'steered' ? 'Added to current work' : 'Queued after this response' });
-        if (mode !== 'queued') chats.addMessage(chat.id, { id: `input-${requestId}`, role: 'user', content: text, timestamp: Date.now(), metadata: { source, context } });
+        if (mode !== 'queued') chats.addMessage(chat.id, { id: `input-${requestId}`, role: 'user', content: text, timestamp: Date.now(), metadata: { source, context, files: files.length ? files : undefined } });
         return;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -199,12 +204,12 @@ export function useAgentConversation({ chats, robotMode, onSentence }: Options) 
     }
     if (busy.current.has(chat.id)) {
       try {
-        if (image) throw new Error('Mid-turn input currently accepts text and voice. Send the image after this response.');
-        const prompt = context ? `Context (from my clipboard):\n${context}\n\n${text}` : text;
+        if (hasImages) throw new Error('Mid-turn input currently accepts text and voice. Send the image after this response.');
+        const prompt = withFiles(context ? `Context (from my clipboard):\n${context}\n\n${text}` : text);
         const mode = await agent.steer(prompt, extras.mode, chat.id);
         chats.setSendFailure(chat.id);
         updateLive(chat.id, { inputStatus: mode === 'steered' ? 'Added to current work' : 'Queued after this response' });
-        if (mode !== 'queued') chats.addMessage(chat.id, { id: `input-${crypto.randomUUID()}`, role: 'user', content: text, timestamp: Date.now(), metadata: { source, context } });
+        if (mode !== 'queued') chats.addMessage(chat.id, { id: `input-${crypto.randomUUID()}`, role: 'user', content: text, timestamp: Date.now(), metadata: { source, context, files: files.length ? files : undefined } });
         return;
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -218,10 +223,11 @@ export function useAgentConversation({ chats, robotMode, onSentence }: Options) 
       role: 'user',
       content: text,
       timestamp: Date.now(),
-      metadata: { source, context, image: image?.thumbnail },
+      metadata: { source, context, image: image?.thumbnail, images: attachedImages.length ? attachedImages.map(a => a.thumbnail ?? '').filter(Boolean) : undefined, files: files.length ? files : undefined },
     });
-    const prompt = context ? `Context (from my clipboard):\n${context}\n\n${text}` : text;
-    return await runTurn(chat.id, prompt, history, image ? [image.path] : undefined);
+    const prompt = withFiles(context ? `Context (from my clipboard):\n${context}\n\n${text}` : text);
+    const paths = [...(image ? [image.path] : []), ...attachedImages.map(a => a.path)];
+    return await runTurn(chat.id, prompt, history, paths.length ? paths : undefined);
   }, [chats, isTyping, externalRunning, runTurn, agent]);
 
   /** Re-ask the user message before `messageId` (the assistant reply is replaced). */

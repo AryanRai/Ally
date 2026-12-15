@@ -54,13 +54,18 @@ export interface VisualTutorApi {
   playbackAck?: (command:import('./playback.js').PlaybackCommand,state:import('./playback.js').PlaybackState)=>Promise<void>;
   loadClip?: (boardId: string, src: string) => Promise<Uint8Array>;
   cancelRender?: (boardId:string,jobId:string)=>Promise<void>;
+  /** Chat window only: a study_manim job's clips still on the board, and one clip's bytes. */
+  manimClips?: (jobId:string)=>Promise<Array<{id:string;title:string;state:string;ready:boolean;duration?:number}>>;
+  manimClip?: (jobId:string,stepId:string)=>Promise<Uint8Array>;
   study: (id: string, words: string) => Promise<void>;
   onPillBounds?: (callback: (bounds: { x: number; y: number; width: number; height: number }) => void) => () => void;
   show: (id: string, point?: TutorPoint) => Promise<void>;
   start: (chatId: string, displayId?: number, circleCaptureId?: string) => Promise<TutorCapture>;
   displays: () => Promise<Array<{ id: number; label: string }>>;
   state: () => Promise<TutorBoard | null>;
-  overlay: () => Promise<{ board: TutorBoard | null; screenshot: string }>;
+  /** accent: the shared cross-device palette's lead color, when one was published. */
+  overlay: () => Promise<{ board: TutorBoard | null; screenshot: string; accent?: string | null }>;
+  onAccent?: (callback: (accent: string) => void) => () => void;
   end: (id: string) => Promise<void>;
   action: (id: string, action: TutorAction) => Promise<void>;
   sketch: (id: string, points: TutorPoint[]) => Promise<void>;

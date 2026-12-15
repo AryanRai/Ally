@@ -9,13 +9,23 @@ import { dockCanvas, placeCanvas } from './dock';
 import { resizeEdges, resizePanel, type PanelRect, type ResizeEdge } from './resizePanel';
 import './tutor.css';
 
-declare global { interface Window { tutor: Pick<VisualTutorApi, 'overlay' | 'action' | 'sketch' | 'interactive' | 'onChanged' | 'onPillBounds' | 'cancelRender' | 'loadClip' | 'playbackAck' | 'mediaState' | 'review' | 'controlPlayback' | 'loadNarration'> } }
+const DEFAULT_ACCENT = '#70F0C0';
+const HEX = /^#[0-9a-f]{6}$/i;
+/** A crosshair in the theme color (CSS custom properties can't reach a cursor image). */
+export const sketchCursor = (accent: string) => {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><g fill='none' stroke-linecap='round'><path d='M12 3v6M12 15v6M3 12h6M15 12h6' stroke='#0009' stroke-width='4'/><path d='M12 3v6M12 15v6M3 12h6M15 12h6' stroke='${accent}' stroke-width='2'/><circle cx='12' cy='12' r='1.5' fill='${accent}'/></g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, crosshair`;
+};
+
+declare global { interface Window { tutor: Pick<VisualTutorApi, 'overlay' | 'action' | 'sketch' | 'interactive' | 'onChanged' | 'onAccent' | 'onPillBounds' | 'cancelRender' | 'loadClip' | 'playbackAck' | 'mediaState' | 'review' | 'controlPlayback' | 'loadNarration'> } }
 
 export default function Overlay() {
   const [board, setBoard] = useState<TutorBoard | null>(null);
   const [screenshot, setScreenshot] = useState('');
   const [stroke, setStroke] = useState<TutorPoint[]>([]);
   const [error, setError] = useState('');
+  const [accent, setAccent] = useState(DEFAULT_ACCENT);
+  useEffect(() => { document.documentElement.style.setProperty('--tutor-accent', accent); }, [accent]);
   const strokeRef = useRef<TutorPoint[]>([]);
   const panelRef = useRef<HTMLElement>(null);
   const dragRef = useRef<{ pointerId: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -58,8 +68,10 @@ export default function Overlay() {
     // must not erase a newer playback command, cue or narration track.
     const receive=(next:TutorBoard|null)=>setBoard(previous=>previous&&next&&previous.id===next.id&&previous.revision>next.revision?previous:next);
     const off = window.tutor.onChanged(receive);
-    void window.tutor.overlay().then(state => { receive(state.board); setScreenshot(state.screenshot); }).catch(error => setError(String(error)));
-    return off;
+    const theme = (value: unknown) => { if (typeof value === 'string' && HEX.test(value)) setAccent(value); };
+    const offAccent = window.tutor.onAccent?.(theme);
+    void window.tutor.overlay().then(state => { receive(state.board); setScreenshot(state.screenshot); theme(state.accent); }).catch(error => setError(String(error)));
+    return () => { off(); offAccent?.(); };
   }, []);
   const act = (action: TutorAction) => {
     if (board) void window.tutor.action(board.id, action).catch(error => setError(error.message));
@@ -115,8 +127,8 @@ export default function Overlay() {
   };
   return <main className={`tutor-overlay ${board.sketching ? 'is-sketching' : ''}`}>
     {board.frozen && <img className="tutor-frozen" style={displaySize} src={screenshot} alt="Screen snapshot shared with Ally" draggable={false} />}
-    <div className="tutor-drawings" style={displaySize} aria-hidden="true"><Marks marks={[...(step?.marks ?? []), ...board.sketches]} width={board.bounds.width} height={board.bounds.height} />{stroke.length > 1 && <Marks marks={[{ id: 'draft', kind: 'polyline', color: 'amber', points: stroke }]} width={board.bounds.width} height={board.bounds.height} prefix="draft" />}</div>
-    {board.sketching && <div className="tutor-sketch-surface" aria-label="Sketch on screen" onPointerDown={event => {
+    <div className="tutor-drawings" style={displaySize} aria-hidden="true"><Marks marks={step?.marks ?? []} width={board.bounds.width} height={board.bounds.height} /><Marks marks={board.sketches} width={board.bounds.width} height={board.bounds.height} prefix="sketch" ink={accent} />{stroke.length > 1 && <Marks marks={[{ id: 'draft', kind: 'polyline', color: 'amber', points: stroke }]} width={board.bounds.width} height={board.bounds.height} prefix="draft" ink={accent} />}</div>
+    {board.sketching && <div className="tutor-sketch-surface" aria-label="Sketch on screen" style={{ cursor: sketchCursor(accent) }} onPointerDown={event => {
       if (event.button !== 0) return;
       event.currentTarget.setPointerCapture(event.pointerId);
       strokeRef.current = [point(event)]; setStroke(strokeRef.current);
@@ -164,7 +176,7 @@ export default function Overlay() {
       {error && <p role="alert" className="tutor-error">{error}<button onClick={() => setError('')}>Dismiss</button></p>}
       {board.presentation==='study'&&board.steps.length>0&&<ReviewStrip board={board} select={id=>{void window.tutor.review?.(board.id,id).catch(error=>setError(error.message));}} control={(action,rate)=>{if(step)void window.tutor.controlPlayback?.({boardId:board.id,stepId:step.id,requestId:crypto.randomUUID(),action,...(rate?{rate}:{})}).catch(error=>setError(error.message));}}/>}
       <div className="tutor-controls"><div className="tutor-navigation">{action('Previous step', 'previous', <ArrowLeft size={16} />, board.selected === 0)}<span>{board.steps.length ? `${board.selected + 1} / ${board.steps.length}` : 'No steps yet'}</span>{action('Next step', 'next', <ArrowRight size={16} />, board.selected >= board.steps.length - 1)}{!board.following && <button className="tutor-follow" onClick={() => act('latest')}>Latest <ArrowUpRight size={13} /></button>}</div><div className="tutor-tools">{action(board.frozen ? 'Return to live screen' : 'Freeze snapshot for stable drawings', 'freeze', board.frozen ? <Layers size={16} /> : <Eye size={16} />, false, board.frozen)}{action(board.sketching ? 'Finish sketching' : 'Sketch a question', 'sketch', board.sketching ? <Check size={16} /> : <Pencil size={16} />, false, board.sketching)}{action('Undo last sketch', 'undo', <Undo2 size={16} />, !board.sketches.length)}</div></div>
-      <div className="tutor-hint">{board.sketching ? 'Sketch in amber · ask in Ally · Esc minimises' : board.frozen ? 'Frozen snapshot · drag edges to resize · Esc minimises' : 'Apps remain clickable · drag edges to resize · Esc minimises'}</div>
+      <div className="tutor-hint">{board.sketching ? 'Sketch on screen · ask in Ally · Esc minimises' : board.frozen ? 'Frozen snapshot · drag edges to resize · Esc minimises' : 'Apps remain clickable · drag edges to resize · Esc minimises'}</div>
       {(Object.keys(resizeEdges) as ResizeEdge[]).map(edge => <button key={edge} type="button" className={`tutor-resize-handle tutor-resize-${edge}`} aria-label={`Resize drawing ${resizeEdges[edge]}`} title="Drag to resize · arrow keys resize" onPointerDown={event => {
         if (event.button !== 0 || !panelRef.current) return;
         const rect = panelRef.current.getBoundingClientRect();

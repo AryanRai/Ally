@@ -33,7 +33,7 @@ internal fun WatchOrb(look: WatchLook, phase: Phase, microphoneLevel: Float, mod
         val r = size.minDimension * (.43f + if (phase == Phase.RECORDING) level * .08f else .04f)
         val angle = rotation * Math.PI / 180
         val drift = Offset((cos(angle) * r * .2).toFloat(), (sin(angle) * r * .18).toFloat())
-        val colors = if (phase in setOf(Phase.OFFLINE, Phase.ERROR)) List(3) { Muted } else look.palette.colors
+        val colors = if (phase in setOf(Phase.OFFLINE, Phase.ERROR)) List(3) { Muted } else look.colors
         val (warm, pink, gold) = colors
         when (look.style) {
             OrbStyle.ENERGY -> {

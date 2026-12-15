@@ -5,7 +5,7 @@ import org.json.JSONObject
 /** Display metadata never creates an approval; only an actual pending request can block. */
 object DeviceAlerts {
     fun notificationId(item: JSONObject): Int = if(kind(item)=="Reply" && chat(item)!=null) ("ally-response:"+chat(item)).hashCode() else item.optString("id").hashCode()
-    private val chatKey = Regex("(codex|claude):[\\w-]{8,100}")
+    private val chatKey = ChatKey.pattern
     fun chat(item: JSONObject, knownChats: List<String> = emptyList()): String? {
         item.optString("chatId").takeIf { chatKey.matches(it) }?.let { return it }
         val session = item.optString("sessionId")
@@ -20,6 +20,25 @@ object DeviceAlerts {
         item.optString("kind") == "attention" -> "Needs attention"
         item.optString("kind") == "response" || item.optString("id").startsWith("reply:") -> "Reply"
         else -> "Note"
+    }
+    /**
+     * Notification wording the way ChatGPT and Claude write it: a reply is titled by its chat, with the engine
+     * as the small line; a request says which engine is asking and what for. Returns title, text and engine label.
+     */
+    fun headline(item: JSONObject): Triple<String, String, String?> {
+        val provider = chat(item)?.substringBefore(':') ?: item.optString("provider").takeIf { it in ChatKey.providers }
+        val engine = provider?.let { ChatKey.label(it) }
+        val title = item.optString("title").trim()
+        val body = item.optString("body").ifBlank { item.optString("detail") }.trim()
+        return when {
+            item.optBoolean("authorized") -> Triple("Continue approved action", title.ifBlank { body }, engine)
+            item.optBoolean("command") -> Triple("Allow ${item.optString("action").removePrefix("phone_").replace('_', ' ')}?", title.ifBlank { body }, engine)
+            kind(item) == "Question" -> Triple("${engine ?: "Ally"} has a question", listOf(title, body).filter { it.isNotBlank() }.distinct().joinToString(" · "), engine)
+            kind(item) == "Approval" -> Triple("${engine ?: "Ally"} needs your OK", listOf(title, body).filter { it.isNotBlank() }.distinct().joinToString(" · "), engine)
+            kind(item) == "Reply" -> Triple(title.ifBlank { engine ?: "Ally" }, body, engine)
+            kind(item) == "Needs attention" -> Triple(title.ifBlank { "${engine ?: "Ally"} needs you" }, body, engine)
+            else -> Triple(title.ifBlank { "Ally" }, body, engine)
+        }
     }
     fun blocking(item: JSONObject, now: Long = System.currentTimeMillis()): Boolean =
         (item.optBoolean("interaction") && DeviceInteractions.awaiting(item, now)) ||

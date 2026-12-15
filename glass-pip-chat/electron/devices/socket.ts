@@ -10,7 +10,7 @@ import { replyCard } from './replyCard.js';
 import { startUnreadReplyFeed } from './unreadReplyFeed.js';
 import { registerPhoneControl } from './phoneControlTools.js';
 import { registerScrcpyViewer } from './scrcpyViewerTools.js';
-import { interactions, originatingChat } from './interactions.js';
+import { deviceOrigin, interactions } from './interactions.js';
 import { registerQuestionTool } from './questionTool.js';
 import { registerAccessRequestTool } from './accessRequestTool.js';
 import { boundedActivity, startLiveActivity } from './liveActivity.js';
@@ -28,9 +28,17 @@ import {registerDeviceAccess} from './deviceAccessTools.js';
 import {registerPhoneStream} from './phoneStreamTools.js';
 import {desktopMediaContinuation} from './mediaContinuation.js';
 import {desktopAcousticProbe} from './acousticProbe.js';
+import { onCallInvite } from '../calls/callInvites.js';
+import { onCallState } from '../watch/liveCallSocket.js';
+import { onSharedLook, sharedLook } from '../look/sharedLook.js';
+
+/** Phones and watches connected right now (for the composer's device menu). */
+let liveHub: DeviceHub | null = null;
+export function connectedDevices(): { id: string; kind: string }[] { return liveHub?.list() ?? []; }
 
 export function attachDeviceSocket(server: Server, authorize: (header?: string) => boolean, activity?: () => Promise<{ chats: any[] }>): () => void {
   const hub = new DeviceHub(dismissAssistCard, Date.now, interactions);
+  liveHub = hub;
   const control=new PhoneControl(hub),adb=new AdbPhone();
   const access=new DeviceAccess(hub);
   const nativeStream=registerPhoneStream(hub);
@@ -53,9 +61,14 @@ export function attachDeviceSocket(server: Server, authorize: (header?: string) 
     if (event.type === 'interaction' && event.request.desktopOnly) return;
     hub.broadcast(event);
   });
+  // Chief of Staff calls: Join Call invitations and which device holds the one live call.
+  const stopInvites = onCallInvite(invite => hub.broadcast({ type: 'chief_call', ...invite }));
+  const stopCallState = onCallState(state => hub.broadcast({ type: 'call_state', active: state.active, device: state.device }));
+  // Phone and watch mirror the desktop orb, palette and halo glow.
+  const stopLook = onSharedLook(look => hub.broadcast({ type: 'look', look }));
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 3_000_000 });
   const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    if (request.url !== '/v1/devices/live') return;
+    if (new URL(request.url ?? '/', 'http://ally').pathname !== '/v1/devices/live') return;
     if (request.headers.origin || !authorize(request.headers.authorization) || sockets.clients.size >= 6) { socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); return; }
     sockets.handleUpgrade(request, socket, head, ws => sockets.emit('connection', ws));
   };
@@ -80,6 +93,7 @@ export function attachDeviceSocket(server: Server, authorize: (header?: string) 
           tapClient = tap.connect(m.kind, send,m.deviceId);
           send({ type: 'ready',deviceAccessProtocol:1,mediaContinuityProtocol:1,acousticProtocol:1 });
           if(activity) void activity().then(value=>send({type:'agent_activity',activity:boundedActivity(value)})).catch(()=>{});
+          const look = sharedLook(); if (look) send({ type: 'look', look });
           send({ type: 'interaction_sync', ids: interactions.list().filter(request => !request.desktopOnly).map(request => request.id) });
           for (const request of interactions.list().filter(request => !request.desktopOnly)) send({ type: 'interaction', request });
         } else if (['tap_enable', 'tap_knock', 'tap_opened','tap_hold','tap_delivery','tap_refresh'].includes(m.type)) tapClient?.message(m);
@@ -113,8 +127,8 @@ export function attachDeviceSocket(server: Server, authorize: (header?: string) 
   const names = ['watch_haptic', 'watch_show_card', 'phone_notify', 'phone_open_url', 'phone_set_timer', 'phone_open_app', 'phone_set_alarm'];
   const unregister = names.map(name => registerDeviceTool({
     name, description: `${name.replaceAll('_', ' ')} on a connected Ally device. Waits for the user's decision; offline devices are not queued.`, requiresConfirmation: true,
-    inputSchema: { type: 'object', additionalProperties: false, properties: { chatId: { type: 'string', description: 'Originating provider:sessionId; required when caller context is unavailable.' }, deviceId: { type: 'string' }, title: { type: 'string', maxLength: 80 }, body: { type: 'string', maxLength: 1200 }, url: { type: 'string' }, packageName: { type: 'string', maxLength: 200 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, minute: { type: 'integer', minimum: 0, maximum: 59 }, seconds: { type: 'integer', minimum: 1, maximum: 86400 } } },
-    handler: async (args, ctx) => { const result = await hub.command(name.startsWith('watch_') ? 'watch' : 'phone', name, { ...args, chatId: originatingChat(args, ctx.caller) }, ctx.signal); return { content: [{ type: 'text', text: result.message }], isError: !result.ok }; },
+    inputSchema: { type: 'object', additionalProperties: false, properties: { chatId: { type: 'string', description: 'Originating Ally chat as provider:sessionId when caller context is unavailable. Omit it if you are not an Ally chat (e.g. an external MCP client): the phone or watch then asks for confirmation itself.' }, deviceId: { type: 'string' }, title: { type: 'string', maxLength: 80 }, body: { type: 'string', maxLength: 1200 }, url: { type: 'string' }, packageName: { type: 'string', maxLength: 200 }, hour: { type: 'integer', minimum: 0, maximum: 23 }, minute: { type: 'integer', minimum: 0, maximum: 59 }, seconds: { type: 'integer', minimum: 1, maximum: 86400 } } },
+    handler: async (args, ctx) => { const result = await hub.command(name.startsWith('watch_') ? 'watch' : 'phone', name, { ...args, chatId: deviceOrigin(args, ctx.caller) }, ctx.signal); return { content: [{ type: 'text', text: result.message }], isError: !result.ok }; },
   }));
   unregister.push(registerDeviceTool({ name: 'device_list', description: 'List connected Ally phones and watches, including device IDs.', inputSchema: { type: 'object', properties: {} }, handler: async () => ({ content: [{ type: 'text', text: JSON.stringify(hub.list()) }] }) }));
   unregister.push(registerPhoneControl(hub,control,{promptSignal:caller=>{const split=caller.indexOf(':');const provider=caller.slice(0,split);return provider==='codex'||provider==='claude'?managedSessionSignal(provider,caller.slice(split+1)):undefined;},preview:async(args,ctx)=>{if(!viewerStart)throw Error('Local viewer unavailable.');return viewerStart(args,ctx);}}));
@@ -122,5 +136,5 @@ export function attachDeviceSocket(server: Server, authorize: (header?: string) 
   unregister.push(registerScrcpyViewer(hub,{onStart:handler=>{viewerStart=handler;}}));
   unregister.push(registerQuestionTool());
   unregister.push(registerAccessRequestTool());
-  return () => { nativeStream.close();access.close();sessions.close();powerMonitor.off('lock-screen', lockTap); tap.close(); stopActivity(); stopUnreadReplies(); stopInteractions(); stopCards(); stopReplies(); unregister.forEach(stop => stop()); hub.close(); interactions.closeAll(); server.off('upgrade', upgrade); sockets.clients.forEach(ws => ws.terminate()); sockets.close(); };
+  return () => { nativeStream.close();access.close();sessions.close();powerMonitor.off('lock-screen', lockTap); tap.close(); stopActivity(); stopUnreadReplies(); stopInteractions(); stopInvites(); stopCallState(); stopLook(); if (liveHub === hub) liveHub = null; stopCards(); stopReplies(); unregister.forEach(stop => stop()); hub.close(); interactions.closeAll(); server.off('upgrade', upgrade); sockets.clients.forEach(ws => ws.terminate()); sockets.close(); };
 }

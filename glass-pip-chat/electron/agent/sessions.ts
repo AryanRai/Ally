@@ -6,9 +6,11 @@ import { internalCodexSource } from './codexDiscovery.js';
 import os from 'node:os';
 import path from 'node:path';
 import { extractImages, stringifyToolOutput } from './parsers.js';
-import { thumbnails } from './thumbs.js';
+import { HistoryBuilder, fileRevision, readJsonlSync as readJsonl, readJsonlAsync } from './historyBuilder.js';
+import { listAntigravityChats, listAntigravitySessions, loadAntigravitySession, loadAntigravitySessionAsync } from './antigravitySessions.js';
+import { listGrokSessions, loadGrokSession, loadGrokSessionAsync } from './grokSessions.js';
 import { claudeActivityAt, claudeTurnPending, codexRolloutPending, isRunning } from './sessionActivity.js';
-import type { AgentHistoryMessage, AgentModel, AgentProvider, AgentSessionSummary, AgentToolExecution, AgentUsage, AgentSessionSnapshot } from './types.js';
+import type { AgentHistoryMessage, AgentModel, AgentProvider, AgentSessionSummary, AgentSessionSnapshot } from './types.js';
 
 // ---------------------------------------------------------------------------
 // Models
@@ -22,6 +24,12 @@ export function listAgentModels(provider: AgentProvider): AgentModel[] {
       { id: 'sonnet', name: 'Sonnet', description: 'Balanced' },
       { id: 'haiku', name: 'Haiku', description: 'Fastest' },
     ];
+  }
+  if (provider === 'antigravity') {
+    return [{ id: 'default', name: 'Default', description: 'Antigravity default model' }];
+  }
+  if (provider === 'grok') {
+    return [{ id: 'default', name: 'Default', description: 'Grok Build (read-only history)' }];
   }
   const models: AgentModel[] = [{ id: 'default', name: 'Default', description: 'Your Codex default model' }];
   try {
@@ -37,33 +45,6 @@ export function listAgentModels(provider: AgentProvider): AgentModel[] {
 // ---------------------------------------------------------------------------
 // Existing sessions (import / continue)
 // ---------------------------------------------------------------------------
-
-function readJsonl(file: string): any[] {
-  const out: any[] = [];
-  let text: string;
-  try { text = fs.readFileSync(file, 'utf8'); } catch { return out; }
-  for (const line of text.split('\n')) {
-    if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* partial line */ }
-  }
-  return out;
-}
-
-/** Non-blocking variant of readJsonl: async read plus chunked parsing that
- *  yields to the event loop so a large transcript can't freeze the app. */
-async function readJsonlAsync(file: string): Promise<any[]> {
-  const out: any[] = [];
-  let text: string;
-  try { text = await fsp.readFile(file, 'utf8'); } catch { return out; }
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* partial line */ }
-    if ((i & 1023) === 1023) await yieldToIO();
-  }
-  return out;
-}
 
 const SYSTEM_TAG_BLOCK = /<(system-reminder|command-name|command-message|command-args|local-command-stdout|local-command-caveat|environment_context|user_instructions|turn_aborted)>[\s\S]*?<\/\1>/g;
 
@@ -119,42 +100,134 @@ function firstUserText(content: any): string {
   return '';
 }
 
+// Listing summaries are folded incrementally: an active transcript can be
+// hundreds of MB and is rewritten constantly, so only appended bytes are read.
+type ClaudeSummaryState = { bytes: number; mtime: number; title: string; fallback: string; cwd?: string; hasConversation: boolean; createdAt?: number; birthtime?: number };
+const claudeSummaryStates = new Map<string, ClaudeSummaryState>();
+
+function foldClaudeLines(state: ClaudeSummaryState, text: string) {
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let l: any;
+    try { l = JSON.parse(line); } catch { continue; /* partial line */ }
+    if (l.type === 'custom-title' && l.customTitle) state.title = l.customTitle;
+    else if (l.type === 'ai-title' && l.aiTitle && !state.title) state.title = l.aiTitle;
+    else if (l.type === 'summary' && l.summary && !state.title) state.title = l.summary;
+    if ((l.type === 'user' || l.type === 'assistant') && !l.isSidechain) {
+      state.hasConversation = true;
+      // The latest folder wins: a session can move (e.g. resumed from another project)
+      if (l.cwd) state.cwd = l.cwd;
+      if (!state.fallback && l.type === 'user' && !l.isMeta) state.fallback = firstUserText(l.message?.content);
+    }
+    if (state.createdAt === undefined) {
+      const t = Date.parse(l.timestamp);
+      if (Number.isFinite(t) && t > 0) state.createdAt = t;
+    }
+  }
+}
+
+/** Fold newly appended complete lines into the state; returns any unterminated tail. */
+function foldClaudeChunk(state: ClaudeSummaryState, chunk: Buffer): string {
+  const end = chunk.lastIndexOf(10);
+  if (end >= 0) { foldClaudeLines(state, chunk.subarray(0, end).toString('utf8')); state.bytes += end + 1; }
+  return chunk.subarray(end + 1).toString('utf8');
+}
+
+function claudeSummaryOf(file: string, state: ClaudeSummaryState, tail: string, mtime: number): AgentSessionSummary | null {
+  let view = state;
+  if (tail.trim()) { view = { ...state }; foldClaudeLines(view, tail); }
+  if (!view.hasConversation) return null;
+  return {
+    provider: 'claude',
+    id: path.basename(file, '.jsonl'),
+    title: (view.title && view.title !== 'Chat' ? view.title : view.fallback || view.title || 'Untitled').slice(0, 80),
+    cwd: view.cwd,
+    createdAt: view.createdAt ?? view.birthtime ?? 0,
+    updatedAt: mtime,
+  };
+}
+
 const claudeSummaryCache = new Map<string, { revision: string; summary: AgentSessionSummary | null }>();
+function claudeSummaryState(file: string, size: number): ClaudeSummaryState {
+  const existing = claudeSummaryStates.get(file);
+  if (existing && existing.bytes <= size) return existing;
+  const fresh: ClaudeSummaryState = { bytes: 0, mtime: 0, title: '', fallback: '', hasConversation: false };
+  claudeSummaryStates.set(file, fresh);
+  return fresh;
+}
+
+function claudeFileSummary(file: string, stat: fs.Stats): AgentSessionSummary | null {
+  const revision = `${stat.size}:${stat.mtimeMs}`;
+  const cached = claudeSummaryCache.get(file);
+  if (cached?.revision === revision) return cached.summary;
+  const state = claudeSummaryState(file, stat.size);
+  state.birthtime ??= stat.birthtimeMs;
+  let tail = '';
+  if (stat.size > state.bytes) {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const chunk = Buffer.alloc(stat.size - state.bytes);
+      const read = fs.readSync(fd, chunk, 0, chunk.length, state.bytes);
+      tail = foldClaudeChunk(state, chunk.subarray(0, read));
+    } finally { fs.closeSync(fd); }
+  }
+  const summary = claudeSummaryOf(file, state, tail, stat.mtimeMs);
+  claudeSummaryCache.set(file, { revision, summary });
+  return summary;
+}
+
+async function claudeFileSummaryAsync(file: string, stat: fs.Stats): Promise<AgentSessionSummary | null> {
+  const revision = `${stat.size}:${stat.mtimeMs}`;
+  const cached = claudeSummaryCache.get(file);
+  if (cached?.revision === revision) return cached.summary;
+  const state = claudeSummaryState(file, stat.size);
+  state.birthtime ??= stat.birthtimeMs;
+  let tail = '';
+  const start = state.bytes;
+  if (stat.size > start) {
+    const handle = await fsp.open(file, 'r');
+    try {
+      const chunk = Buffer.alloc(stat.size - start);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, start);
+      // Another listing may have folded this range while we awaited the read.
+      if (state.bytes !== start) return claudeFileSummaryAsync(file, await fsp.stat(file));
+      tail = foldClaudeChunk(state, chunk.subarray(0, bytesRead));
+    } finally { await handle.close(); }
+  }
+  const summary = claudeSummaryOf(file, state, tail, stat.mtimeMs);
+  claudeSummaryCache.set(file, { revision, summary });
+  return summary;
+}
+
+function sortClaudeSummaries(out: AgentSessionSummary[], limit: number) {
+  return out.sort((a,b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.id.localeCompare(b.id)).slice(0, limit);
+}
+
 function listClaudeSessions(limit: number): AgentSessionSummary[] {
   const out: AgentSessionSummary[] = [];
-  for (const { file, mtime } of claudeSessionFiles()) {
-    const revision = fileRevision([file]);
-    const cached = claudeSummaryCache.get(file);
-    if (cached?.revision === revision) { if (cached.summary) out.push(cached.summary); continue; }
-    const lines = readJsonl(file);
-    let title = '';
-    let fallback = '';
-    let cwd: string | undefined;
-    let hasConversation = false;
-    for (const l of lines) {
-      if (l.type === 'custom-title' && l.customTitle) title = l.customTitle;
-      else if (l.type === 'ai-title' && l.aiTitle && !title) title = l.aiTitle;
-      else if (l.type === 'summary' && l.summary && !title) title = l.summary;
-      if ((l.type === 'user' || l.type === 'assistant') && !l.isSidechain) {
-        hasConversation = true;
-        // The latest folder wins: a session can move (e.g. resumed from another project)
-        if (l.cwd) cwd = l.cwd;
-        if (!fallback && l.type === 'user' && !l.isMeta) fallback = firstUserText(l.message?.content);
-      }
-    }
-    if (!hasConversation) { claudeSummaryCache.set(file, { revision, summary: null }); continue; }
-    const summary: AgentSessionSummary = {
-      provider: 'claude',
-      id: path.basename(file, '.jsonl'),
-      title: (title && title !== 'Chat' ? title : fallback || title || 'Untitled').slice(0, 80),
-      cwd,
-      createdAt: lines.map(l => Date.parse(l.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? fs.statSync(file).birthtimeMs,
-      updatedAt: mtime,
-    };
-    claudeSummaryCache.set(file, { revision, summary });
-    out.push(summary);
+  for (const { file } of claudeSessionFiles()) {
+    try { const summary = claudeFileSummary(file, fs.statSync(file)); if (summary) out.push(summary); } catch { /* raced */ }
   }
-  return out.sort((a,b) => (b.createdAt ?? 0) - (a.createdAt ?? 0) || a.id.localeCompare(b.id)).slice(0, limit);
+  return sortClaudeSummaries(out, limit);
+}
+
+/** Same listing without blocking the main process: async stats and appended-byte reads. */
+async function listClaudeSessionsAsync(limit: number): Promise<AgentSessionSummary[]> {
+  const root = claudeProjectsDir();
+  let dirs: string[] = [];
+  try { dirs = await fsp.readdir(root); } catch { return []; }
+  const out: AgentSessionSummary[] = [];
+  for (const d of dirs) {
+    const dir = path.join(root, d);
+    let names: string[] = [];
+    try { names = await fsp.readdir(dir); } catch { continue; }
+    const summaries = await Promise.all(names.filter(n => n.endsWith('.jsonl')).map(async n => {
+      const file = path.join(dir, n);
+      try { return await claudeFileSummaryAsync(file, await fsp.stat(file)); } catch { return null; }
+    }));
+    for (const summary of summaries) if (summary) out.push(summary);
+  }
+  return sortClaudeSummaries(out, limit);
 }
 
 function codexRolloutFiles(): Map<string, string[]> {
@@ -250,13 +323,6 @@ export function mergeSessionRecords(parts: any[][]): any[] {
   });
 }
 
-function fileRevision(files: string[]): string {
-  return files.map(file => {
-    try { const stat = fs.statSync(file); return `${file}:${stat.size}:${stat.mtimeMs}`; }
-    catch { return `${file}:missing`; }
-  }).join('|');
-}
-
 function readFirstLine(file: string): any {
   try {
     const fd = fs.openSync(file, 'r');
@@ -290,7 +356,15 @@ function listCodexSessions(limit: number): AgentSessionSummary[] {
 }
 
 export function listAgentSessions(provider: AgentProvider, limit = 40): AgentSessionSummary[] {
-  return provider === 'claude' ? listClaudeSessions(limit) : listCodexSessions(limit);
+  if (provider === 'claude') return listClaudeSessions(limit);
+  if (provider === 'antigravity') return listAntigravitySessions(limit);
+  if (provider === 'grok') return listGrokSessions(limit);
+  return listCodexSessions(limit);
+}
+
+export async function listAgentSessionsAsync(provider: AgentProvider, limit = 40): Promise<AgentSessionSummary[]> {
+  if (provider === 'claude') return listClaudeSessionsAsync(limit);
+  return provider === 'antigravity' ? listAntigravityChats(limit) : listAgentSessions(provider, limit);
 }
 
 /** Whether the last parsed revision ended mid-turn, so unchanged polls can still answer. */
@@ -298,6 +372,8 @@ const pendingByRevision = new Map<string, { pending: boolean; lastActivity: numb
 
 /** Rebuild a session's visible conversation (user turns + assistant text and tool pills). */
 export function loadAgentSession(provider: AgentProvider, id: string, previousRevision?: string): AgentSessionSnapshot {
+  if (provider === 'antigravity') return loadAntigravitySession(id, previousRevision);
+  if (provider === 'grok') return loadGrokSession(id, previousRevision);
   const files = provider === 'claude'
     ? claudeSessionFiles().filter(f => path.basename(f.file, '.jsonl') === id).map(f => f.file)
     : codexRolloutFiles().get(id) ?? [];
@@ -320,6 +396,8 @@ export function loadAgentSession(provider: AgentProvider, id: string, previousRe
  *  bridge, perception) should prefer this so loading a large transcript never
  *  freezes the window. Keep the logic mirrored with the sync version above. */
 export async function loadAgentSessionAsync(provider: AgentProvider, id: string, previousRevision?: string): Promise<AgentSessionSnapshot> {
+  if (provider === 'antigravity') return loadAntigravitySessionAsync(id, previousRevision);
+  if (provider === 'grok') return loadGrokSessionAsync(id, previousRevision);
   const files = provider === 'claude'
     ? (await claudeSessionFilesAsync()).filter(f => path.basename(f.file, '.jsonl') === id).map(f => f.file)
     : (await codexRolloutFilesAsync()).get(id) ?? [];
@@ -328,90 +406,26 @@ export async function loadAgentSessionAsync(provider: AgentProvider, id: string,
   const lastWrite = Math.max(...files.map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }));
   const cached = pendingByRevision.get(revision);
   if (revision === previousRevision && cached) return { revision, unchanged: true, messages: [], running: isRunning(cached.pending, cached.lastActivity) };
+  // Unread, device and title pollers reload the same transcripts without a
+  // revision; reuse the rebuilt history while the files are unchanged.
+  const key = `${provider}:${id}`;
+  const reused = asyncSnapshots.get(key);
+  if (reused?.revision === revision) {
+    asyncSnapshots.delete(key); asyncSnapshots.set(key, reused);
+    return { ...reused.snapshot, messages: [...reused.snapshot.messages], revision, running: isRunning(reused.pending, reused.lastActivity) };
+  }
   const records = provider === 'codex' ? mergeSessionRecords(await Promise.all(files.map(readJsonlAsync))) : await readJsonlAsync(files[0]);
   if (!records.length) return { revision: previousRevision ?? '', unchanged: true, messages: [] };
   const pending = provider === 'claude' ? claudeTurnPending(records) : codexRolloutPending(records);
   const lastActivity = provider === 'claude' ? claudeActivityAt(records, lastWrite) : lastWrite;
   if (pendingByRevision.size > 50) pendingByRevision.clear();
   pendingByRevision.set(revision, { pending, lastActivity });
-  return { ...(provider === 'claude' ? rebuildClaudeHistory(records) : await rebuildCodexHistoryAsync(records)), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0, revision, running: isRunning(pending, lastActivity) };
+  const snapshot = { ...(provider === 'claude' ? rebuildClaudeHistory(records) : await rebuildCodexHistoryAsync(records)), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0 };
+  asyncSnapshots.delete(key); asyncSnapshots.set(key, { revision, pending, lastActivity, snapshot });
+  while (asyncSnapshots.size > 12) asyncSnapshots.delete(asyncSnapshots.keys().next().value!);
+  return { ...snapshot, messages: [...snapshot.messages], revision, running: isRunning(pending, lastActivity) };
 }
-
-class HistoryBuilder {
-  messages: AgentHistoryMessage[] = [];
-  private current: AgentHistoryMessage | null = null;
-  private tools = new Map<string, AgentToolExecution>();
-  private usageByMessage = new Map<string, AgentUsage>();
-  private turnStartedAt?: number;
-
-  user(text: string, ts: number, images?: string[]) {
-    this.flush();
-    this.turnStartedAt = ts;
-    const thumbs = thumbnails(images);
-    this.messages.push({ role: 'user', content: text, timestamp: ts, ...(thumbs ? { images: thumbs } : {}) });
-  }
-
-  thinking(text: string, ts: number) {
-    const segs = this.assistant(ts).segments!;
-    const last = segs[segs.length - 1];
-    if (last?.type === 'thinking') last.content += '\n\n' + text;
-    else segs.push({ type: 'thinking', content: text });
-  }
-
-  private assistant(ts: number) {
-    if (!this.current) this.current = { role: 'assistant', content: '', timestamp: ts, segments: [] };
-    return this.current;
-  }
-
-  usage(key: string, usage: AgentUsage, ts: number) {
-    this.usageByMessage.set(key, usage);
-    const combined: AgentUsage = {};
-    for (const item of this.usageByMessage.values()) {
-      for (const field of ['inputTokens', 'outputTokens', 'cachedTokens', 'costUsd'] as const) {
-        if (item[field] != null) combined[field] = (combined[field] ?? 0) + item[field]!;
-      }
-    }
-    if (this.turnStartedAt != null) combined.durationMs = Math.max(0, ts - this.turnStartedAt);
-    this.assistant(ts).usage = combined;
-  }
-
-  text(text: string, ts: number, metadata: { itemId?: string; phase?: 'commentary' | 'final_answer' } = {}) {
-    const a = this.assistant(ts);
-    const segs = a.segments!;
-    const last = segs[segs.length - 1];
-    if (last?.type === 'text' && last.itemId === metadata.itemId && last.phase === metadata.phase) last.content += '\n\n' + text;
-    else segs.push({ type: 'text', content: text, ...metadata });
-    a.content += (a.content ? '\n\n' : '') + text;
-  }
-
-  toolStart(id: string, name: string, input: any, ts: number) {
-    const exec: AgentToolExecution = { id, name, parameters: input, status: 'executing', startTime: ts };
-    this.tools.set(id, exec);
-    this.assistant(ts).segments!.push({ type: 'tool', toolExecution: exec });
-  }
-
-  toolEnd(id: string, output: string, isError: boolean, ts: number, images?: string[]) {
-    const exec = this.tools.get(id);
-    if (!exec) return;
-    const thumbs = thumbnails(images);
-    if (thumbs) exec.images = thumbs;
-    exec.status = isError ? 'error' : 'success';
-    exec.endTime = ts;
-    if (isError) exec.error = output.slice(0, 2000);
-    else exec.result = output.slice(0, 4000);
-  }
-
-  flush() {
-    if (this.current) {
-      if (!this.current.segments!.some(s => s.type !== 'text' || s.itemId || s.phase)) delete this.current.segments;
-      if (this.current.content || this.current.segments) this.messages.push(this.current);
-    }
-    this.current = null;
-    this.usageByMessage.clear();
-    this.tools.clear();
-    this.turnStartedAt = undefined;
-  }
-}
+const asyncSnapshots = new Map<string, { revision: string; pending: boolean; lastActivity: number; snapshot: { cwd?: string; createdAt: number; messages: AgentHistoryMessage[] } }>();
 
 export function rebuildClaudeHistory(records: any[]): { cwd?: string; messages: AgentHistoryMessage[] } {
   const b = new HistoryBuilder();

@@ -4,6 +4,7 @@
 import MarkdownImage, { chatUrlTransform, remarkLocalImages } from '@/components/chat/MarkdownImage';
 import ChatLink, { documentPrefix, visualizationPrefix } from '@/components/chat/ChatLink';
 import { mathMarkdown } from '@/lib/mathMarkdown';
+import { richRenderers } from '@/components/chat/RichBlock';
 import { defaultRemarkPlugins, defaultComponents } from 'streamdown';
 import { code } from '@streamdown/code';
 import { createMathPlugin } from '@streamdown/math';
@@ -13,8 +14,9 @@ import type { ComponentProps } from 'react';
 
 const math = createMathPlugin({ singleDollarTextMath: true });
 
-// Code highlighting + math; mermaid/CJK plugins dropped to keep the overlay light
-const streamdownPlugins = { code, math };
+// Code highlighting + math, plus Ally's universal diagram/artifact blocks (mermaid, svg, html, three)
+// rendered in the study board's sandbox instead of Streamdown's own mermaid plugin.
+const streamdownPlugins = { code, math, renderers: richRenderers };
 const chatRemarkPlugins = [...Object.values(defaultRemarkPlugins), remarkLocalImages];
 
 /** Expanded chat replies: the full markdown renderer with Ally's links and images. */

@@ -1,3 +1,5 @@
+import type { AgentProvider } from './agent';
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant';
@@ -10,6 +12,8 @@ export interface Message {
     image?: string;
     /** Images attached in a Claude Code / Codex session (data URLs) */
     images?: string[];
+    /** Non-image files the user attached (the agent got their paths) */
+    files?: { name: string; path: string; size?: number }[];
     /** Tokens / cost / time the agent reported for this reply */
     usage?: import('./agent').AgentUsage;
     toolCalls?: ToolCall[];
@@ -44,7 +48,7 @@ export interface Chat {
   sendFailure?: { message: string; text: string };
   /** Set when this chat is backed by a Claude Code / Codex session */
   agent?: {
-    provider: 'claude' | 'codex';
+    provider: AgentProvider;
     codexAccountId?: string;
     /** A Codex chat on the Vercel AI Gateway (API billing), never the plan. */
     api?: boolean;

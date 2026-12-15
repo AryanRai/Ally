@@ -32,7 +32,7 @@ export class UsageLedger {
     return this.state!;
   }
   record(provider: AgentProvider, usage?: AgentUsage) {
-    if (!usage || !fields.some(key => finite(usage[key]))) return Promise.resolve();
+    if ((provider !== 'claude' && provider !== 'codex') || !usage || !fields.some(key => finite(usage[key]))) return Promise.resolve();
     const operation = this.lane.then(async () => {
       const state = await this.load();
       const total = state[provider];

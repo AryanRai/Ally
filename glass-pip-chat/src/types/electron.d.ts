@@ -1,3 +1,6 @@
+type ChiefState = { settings: import('../../electron/chief/index').ChiefSettings; soul: string; memories: import('../../electron/chief/store').MemoryEntry[]; checks: import('../../electron/chief/store').ScheduledCheck[]; ledger: import('../../electron/chief/store').LedgerEntry[]; inCall: boolean; running: { provider: string; id: string; title?: string; cwd?: string; activity?: string }[]; waiting: { id: string; chatId: string; title: string; kind: string }[]; configured: boolean };
+type CallDevice = 'phone' | 'watch' | 'desktop';
+type ChatAttachment = import('../../electron/ipc/attachments').ChatAttachment;
 import type { AgentProvider, AgentPermission, AgentConfig, AgentModel, AgentSessionSummary, AgentEvent } from './agent';
 
 export interface PipAPI {
@@ -11,6 +14,11 @@ export interface PipAPI {
   resizeWindow: (width: number, height: number, mode?: 'collapsed' | 'expanded') => void;
   getWindowSize: () => Promise<{ width: number; height: number }>;
   captureQueryScreen?: () => Promise<{ path: string; thumbnail: string }>;
+  attachments?: {
+    pick: (images?: boolean) => Promise<ChatAttachment[]>;
+    fromFile: (file: File) => Promise<ChatAttachment>;
+    save: (name: string, bytes: Uint8Array) => Promise<ChatAttachment>;
+  };
   onManualResize?: (callback: (size: { width: number; height: number }) => void) => () => void;
   openLocalDocument?: (file: string) => Promise<void>;
   readVisualization?: (file: string) => Promise<string>;
@@ -96,13 +104,44 @@ export interface PipAPI {
     onAsk: (callback: (ask: import('../../electron/capture/types').CircleAsk) => void) => () => void;
   };
 
-  tutor: Pick<import('../../electron/visualTutor/types').VisualTutorApi, 'start' | 'study' | 'displays' | 'state' | 'end' | 'show' | 'action' | 'onChanged'>;
+  tutor: Pick<import('../../electron/visualTutor/types').VisualTutorApi, 'start' | 'study' | 'displays' | 'state' | 'end' | 'show' | 'action' | 'onChanged' | 'manimClips' | 'manimClip'>;
+
+  /** Publishes the device-shared look (orb, palette, halo glow) to phone and watch. */
+  look?: { publish: (look: unknown) => Promise<boolean>; saved?: () => Promise<unknown>; save?: (look: unknown) => Promise<boolean>; devices?: () => Promise<{ kind: 'phone' | 'watch' }[]>; material?: (m: 'acrylic' | 'mica') => Promise<boolean> };
 
   // Claude Code / Codex agent backends
+  chief?: {
+    state: () => Promise<ChiefState>;
+    setSoul: (text: string) => Promise<ChiefState>;
+    remember: (text: string) => Promise<ChiefState>;
+    forget: (id: string) => Promise<ChiefState>;
+    cancelCheck: (id: string) => Promise<ChiefState>;
+    setSettings: (patch: Partial<import('../../electron/chief/index').ChiefSettings>) => Promise<ChiefState>;
+    onJoinCall: (callback: (target: { chatId?: string }) => void) => () => void;
+  };
+  call?: {
+    start: () => Promise<boolean>;
+    end: () => Promise<void>;
+    audio: (pcm: Uint8Array) => void;
+    image: (jpeg: Uint8Array) => void;
+    onEvent: (callback: (event: { type: string; [key: string]: unknown }) => void) => () => void;
+    onAudio: (callback: (pcm: Uint8Array) => void) => () => void;
+    onState: (callback: (state: { active: boolean; device?: CallDevice }) => void) => () => void;
+  };
   agent: {
     queue: (key: string) => Promise<import('../../electron/agent/messageQueueTypes').QueueSnapshot>;
     queueChange: (key: string, change: import('../../electron/agent/messageQueueTypes').QueueChange) => Promise<import('../../electron/agent/messageQueueTypes').QueueSnapshot>;
     status: () => Promise<Record<AgentProvider, { available: boolean; path: string | null }>>;
+    claudeAccounts: {
+      list: () => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      add: (label: string) => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      select: (id: string) => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      remove: (id: string) => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      check: (id: string) => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      autoSwitch: (on: boolean) => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      login: (id: string) => Promise<import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot>;
+      onChanged: (cb: (snapshot: import('../../electron/agent/claudeAccounts').ClaudeAccountsSnapshot) => void) => () => void;
+    };
     codexAccounts: {
       list: () => Promise<import('../../electron/agent/codexAccounts').CodexAccountsSnapshot>;
       add: (label: string) => Promise<import('../../electron/agent/codexAccounts').CodexAccountsSnapshot>;
@@ -164,9 +203,11 @@ export interface PipAPI {
   /** ally-chats MCP server (electron/chatsMcp) */
   chatsMcp: {
     status: () => Promise<{ running: boolean; port?: number; tools: string[]; indexed: number }>;
+    cloudStatus: () => Promise<{ enabled: boolean; available: boolean; url?: string }>;
+    setCloudEnabled: (enabled: boolean) => Promise<{ enabled: boolean; available: boolean; url?: string }>;
     /** null = that app isn't installed */
-    appStatus: () => Promise<{ claude: boolean | null; codex: boolean | null }>;
-    addToApps: () => Promise<{ claude: string; codex: string }>;
+    appStatus: () => Promise<{ claude: boolean | null; codex: boolean | null; antigravity?: boolean | null }>;
+    addToApps: () => Promise<{ claude: string; codex: string; antigravity?: string }>;
     removeFromApps: () => Promise<void>;
     /** Read-only title + transcript search across Claude Code and Codex chats */
     search: (query: string) => Promise<import('../components/ChatSearch').ChatSearchResult>;

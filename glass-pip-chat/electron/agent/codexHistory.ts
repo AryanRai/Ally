@@ -4,7 +4,6 @@ import { canonicalTurnId, readDesktopActivity } from './codexDesktop.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { localImageDataUrl } from './imageFile.js';
 import { CodexRpc } from './codexRpc.js';
 import { sharedCodexHome } from './codexAccounts.js';
 import { CodexLocalHistory } from './codexLocalHistory.js';
@@ -12,7 +11,7 @@ import { CodexPaginatedHistory } from './codexPaginatedHistory.js';
 import { CodexBranchTurns, mergeBranchMessages } from './codexBranchTurns.js';
 import { CodexEventParser } from './codexEvents.js';
 import { codexMigrationAliases, mappedCodexSession } from './codexMigration.js';
-import { thumbnails } from './thumbs.js';
+import { localImageThumbnail, thumbnails } from './thumbs.js';
 import { readCodexActivity } from './codexActivity.js';
 import { isManagedSessionRunning } from './runningSessions.js';
 import { chatTitle, isDeviceProtocolTitle } from './chatTitle.js';
@@ -231,7 +230,8 @@ function userImages(content: any[]): string[] {
   for (const c of content) {
     if (c.type === 'image' && c.url?.startsWith('data:')) images.push(c.url);
     if (c.type === 'localImage' && c.path) {
-      const image = localImageDataUrl(c.path);
+      // Cached by file revision: polling must not reread and redecode unchanged files.
+      const image = localImageThumbnail(c.path);
       if (image) images.push(image);
     }
   }

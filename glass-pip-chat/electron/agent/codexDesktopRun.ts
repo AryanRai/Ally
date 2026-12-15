@@ -57,7 +57,7 @@ export function desktopTurnRequest(opts: AgentRunOptions, messageId: string) {
 
 
 /** One user turn, through the existing owner. Never retries a submitted message. */
-export function runCodexDesktopTurn(opts: AgentRunOptions, emit: (event: AgentEvent) => void, interact?: AgentInteractionHandler, unowned?: (emit: (event: AgentEvent) => void) => { stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl, prepareOwner?: (cancelled: () => boolean) => Promise<void>): { stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl {
+export function runCodexDesktopTurn(opts: AgentRunOptions, emit: (event: AgentEvent) => void, interact?: AgentInteractionHandler, unowned?: (emit: (event: AgentEvent) => void, desktopUnavailable: boolean) => { stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl, prepareOwner?: (cancelled: () => boolean) => Promise<void>): { stop: () => void; steer: (text: string, images?: string[]) => Promise<boolean> } & AccessControl {
   const id = opts.sessionId!;
   let fallback: ({ stop: () => void; steer?: (text: string, images?: string[]) => Promise<boolean> } & AccessControl) | undefined;
   const messageId = randomUUID();
@@ -231,7 +231,7 @@ export function runCodexDesktopTurn(opts: AgentRunOptions, emit: (event: AgentEv
       if (stopped && !dispatched) finish({ kind: 'done' });
       else if ((error instanceof CodexChatUnownedError || error instanceof CodexDesktopUnavailableError) && !dispatched && !finished && unowned) {
         client?.close(); client = undefined;
-        try { fallback = unowned(finish); } catch (failure) { fail(failure); }
+        try { fallback = unowned(finish, error instanceof CodexDesktopUnavailableError); } catch (failure) { fail(failure); }
       } else fail(error);
     }
   })();

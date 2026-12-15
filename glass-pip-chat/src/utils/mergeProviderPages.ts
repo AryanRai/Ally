@@ -1,5 +1,6 @@
-export const DISCOVERY_PROVIDERS = ['codex','claude'] as const;
+export const DISCOVERY_PROVIDERS = ['codex','claude','antigravity','grok'] as const;
 type Provider = typeof DISCOVERY_PROVIDERS[number];
+const PROVIDER_NAME: Record<Provider, string> = { codex: 'Codex', claude: 'Claude', antigravity: 'Antigravity', grok: 'Grok Build' };
 interface Row {id:string;provider:Provider;updatedAt:number}
 export interface ProviderPage<T> {chats:T[];nextOffset:number|null}
 
@@ -8,7 +9,7 @@ export function mergeProviderPages<T extends Row>(previous:T[],offsets:Record<Pr
   const nextOffsets={...offsets},nextExpanded={...expanded},errors:string[]=[];
   const chats=DISCOVERY_PROVIDERS.flatMap((provider,index)=>{
     const result=results[index],old=previous.filter(row=>row.provider===provider);
-    if(result?.status==='rejected') {errors.push(`${provider==='codex'?'Codex':'Claude'} chats could not refresh. Retry loading chats.`);return old;}
+    if(result?.status==='rejected') {errors.push(`${PROVIDER_NAME[provider]} chats could not refresh. Retry loading chats.`);return old;}
     if(!result || !result.value)return old;
     if(more || !expanded[provider])nextOffsets[provider]=result.value.nextOffset;
     if(more)nextExpanded[provider]=true;

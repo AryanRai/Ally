@@ -23,12 +23,12 @@ import dev.ally.phone.*
     val base=Typography()
     val type=base.copy(bodyLarge=base.bodyLarge.copy(fontFamily=Geist),bodyMedium=base.bodyMedium.copy(fontFamily=Geist),bodySmall=base.bodySmall.copy(fontFamily=Geist),titleLarge=base.titleLarge.copy(fontFamily=Geist),titleMedium=base.titleMedium.copy(fontFamily=Geist),titleSmall=base.titleSmall.copy(fontFamily=Geist),labelLarge=base.labelLarge.copy(fontFamily=Geist),labelMedium=base.labelMedium.copy(fontFamily=Geist),labelSmall=base.labelSmall.copy(fontFamily=Mono))
     CompositionLocalProvider(LocalPhoneLook provides look) {
-        MaterialTheme(colorScheme=darkColorScheme(background=Ink,surface=Panel,onBackground=White,onSurface=White,onSurfaceVariant=Muted,primary=look.palette.colors[1],onPrimary=Ink,
-            primaryContainer=look.palette.colors[0].copy(alpha=.22f),onPrimaryContainer=White,
-            secondary=look.palette.colors[1],onSecondary=Ink,secondaryContainer=look.palette.colors[1].copy(alpha=.18f),onSecondaryContainer=White,
-            tertiary=look.palette.colors[2],onTertiary=Ink,tertiaryContainer=look.palette.colors[2].copy(alpha=.18f),onTertiaryContainer=White,
+        MaterialTheme(colorScheme=darkColorScheme(background=Ink,surface=Panel,onBackground=White,onSurface=White,onSurfaceVariant=Muted,primary=look.colors[1],onPrimary=Ink,
+            primaryContainer=look.colors[0].copy(alpha=.22f),onPrimaryContainer=White,
+            secondary=look.colors[1],onSecondary=Ink,secondaryContainer=look.colors[1].copy(alpha=.18f),onSecondaryContainer=White,
+            tertiary=look.colors[2],onTertiary=Ink,tertiaryContainer=look.colors[2].copy(alpha=.18f),onTertiaryContainer=White,
             surfaceVariant=Panel,surfaceContainer=Panel,surfaceContainerHigh=Panel,surfaceContainerHighest=Panel,
-            inversePrimary=look.palette.colors[1],surfaceTint=look.palette.colors[1],outline=Line,outlineVariant=Line),typography=type,content=content)
+            inversePrimary=look.colors[1],surfaceTint=look.colors[1],outline=Line,outlineVariant=Line),typography=type,content=content)
     }
 }
 @Composable internal fun NotchGroup(content: @Composable ColumnScope.() -> Unit) {
@@ -39,7 +39,7 @@ import dev.ally.phone.*
 /** Static layered light: no animation, extra window, or change to button semantics. */
 @Composable internal fun Modifier.notchAccent(active:Boolean=true, radius:Float=12f):Modifier {
     val look=LocalPhoneLook.current
-    val colors=look.palette.colors
+    val colors=look.colors
     val strength=if(active)look.glow.strength else 0f
     return this.drawBehind {
         if(strength>0f){

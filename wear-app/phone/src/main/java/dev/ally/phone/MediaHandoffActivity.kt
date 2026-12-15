@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import dev.ally.device.DeviceLink
 import dev.ally.device.MediaContinuation
+import dev.ally.device.PageKit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -28,28 +29,25 @@ class MediaHandoffActivity:ComponentActivity(){
   if(getSystemService(KeyguardManager::class.java).isDeviceLocked){finish();return}
   val media=intent.getStringExtra("media")?.takeIf{it.length<=6000}?.let{runCatching{JSONObject(it)}.getOrNull()}
     ?:NativeMedia.snapshot(this,null,null)?:JSONObject()
-  val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(32,64,32,32);setBackgroundColor(Color.rgb(12,18,20))}
-  fun label(text:String)=TextView(this).apply{this.text=text;textSize=17f;setTextColor(Color.WHITE);setPadding(0,12,0,12)}
-  box.addView(label("Continue video on PC"))
-  media.optString("title").takeIf{it.isNotBlank()}?.let{box.addView(label(it))}
-  box.addView(label("Review the exact YouTube link and position. Continue opens your PC's default browser at this time; site login, autoplay and protected-content rules still apply. No screenshot, chat message or agent is sent. Phone playback is not paused automatically."))
-  url=EditText(this).apply{hint="Original YouTube URL";setText(media.optString("url"));inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI;setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY)};box.addView(url)
-  seconds=EditText(this).apply{hint="Playback position in seconds";inputType=android.text.InputType.TYPE_CLASS_NUMBER;setTextColor(Color.WHITE);setHintTextColor(Color.LTGRAY);if(media.has("positionMs"))setText((media.optLong("positionMs")/1000).toString())};box.addView(seconds)
-  notice=label(if(media.has("positionMs"))"Position observed from Android now playing. Adjust it if needed." else media.optString("reason","Enter the original video link and playback position."));box.addView(notice)
-  val enabled=Switch(this).apply{text="Allow local now-playing metadata";setTextColor(Color.WHITE);isChecked=prefs.getBoolean("media.enabled",false);setOnCheckedChangeListener{_,value->prefs.edit().putBoolean("media.enabled",value).apply()}};box.addView(enabled)
-  box.addView(Button(this).apply{text="Enable Android media notification access";setOnClickListener{startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))}})
-  box.addView(Button(this).apply{text="Refresh current video";setOnClickListener{
+  val box=PageKit.page(this,"Video continuation")
+  box.addView(PageKit.heading(this,media.optString("title").ifBlank{"Continue video on PC"}))
+  box.addView(PageKit.body(this,"Opens your PC's default browser at this link and time. Nothing goes to a chat or agent, and phone playback isn't paused. Site login and autoplay rules still apply."))
+  url=PageKit.field(this,"Original YouTube URL").apply{setText(media.optString("url"));inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI};box.addView(url)
+  seconds=PageKit.field(this,"Playback position in seconds").apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER;if(media.has("positionMs"))setText((media.optLong("positionMs")/1000).toString())};box.addView(seconds)
+  notice=PageKit.note(this,if(media.has("positionMs"))"Position observed from Android now playing. Adjust it if needed." else media.optString("reason","Enter the original video link and playback position."));box.addView(notice)
+  go=PageKit.button(this,"Continue on PC",primary=true){continueVideo()};box.addView(go)
+  box.addView(PageKit.button(this,"Check previous continuation"){checkPrevious()})
+  box.addView(PageKit.section(this,"Now playing"))
+  val enabled=PageKit.switch(this,"Allow local now-playing metadata").apply{isChecked=prefs.getBoolean("media.enabled",false);setOnCheckedChangeListener{_,value->prefs.edit().putBoolean("media.enabled",value).apply()}};box.addView(enabled)
+  box.addView(PageKit.button(this,"Refresh current video"){
    val refreshed=NativeMedia.snapshot(this@MediaHandoffActivity,null,null)
    if(refreshed!=null){
     if(refreshed.has("url"))url.setText(refreshed.optString("url"))
     if(refreshed.has("positionMs"))seconds.setText((refreshed.optLong("positionMs")/1000).toString())
     notice.text=if(refreshed.has("positionMs"))"Updated from Android now playing. Review the link and position." else refreshed.optString("reason")
    }else notice.text="No supported active video. Share its original YouTube link to Ally and enter the position."
-  }})
-  go=Button(this).apply{text="Continue on PC";setOnClickListener{continueVideo()}};box.addView(go)
-  box.addView(Button(this).apply{text="Check previous continuation";setOnClickListener{checkPrevious()}})
-  box.addView(Button(this).apply{text="Back";setOnClickListener{finish()}})
-  setContentView(ScrollView(this).apply{addView(box)})
+  })
+  box.addView(PageKit.button(this,"Android media notification access"){startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))})
   if(!MediaContinuation.protocol.value)notice.text="PC media continuation is unavailable in the connected PC build. Activate the updated PC build first. Nothing has been opened."
  }
  private suspend fun response(id:String):JSONObject=withTimeout(10000){MediaContinuation.result.filterNotNull().first{it.optString("requestId")==id}}

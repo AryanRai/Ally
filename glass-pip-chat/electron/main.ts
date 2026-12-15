@@ -45,6 +45,8 @@ registerReplyNotifications();
 registerCursorIpc();
 registerCircleIpc();
 registerVisualTutorIpc(getWindow);
+void import('./look/ipc.js').then(m => m.registerLookIpc(getWindow));
+void import('./ipc/attachments.js').then(m => m.registerAttachmentIpc(getWindow));
 registerBrowserTools();
 registerAgentIpc(getWindow, config => {
   // `screen` (used by the detector) is only available once the app is ready
@@ -67,6 +69,8 @@ app.whenReady().then(async () => {
   void import('./speech/liveIpc.js').then(m => m.registerLiveSpeechIpc());
   void import('./perception/ipc.js').then(m => m.registerPerceptionIpc(getWindow));
   void import('./chatsMcp/index.js').then(m => m.registerChatsMcp(getWindow));
+  void import('./chief/index.js').then(m => m.registerChief(getWindow));
+  void import('./calls/desktopCall.js').then(m => m.registerDesktopCall(getWindow));
 });
 
 app.on('window-all-closed', () => {

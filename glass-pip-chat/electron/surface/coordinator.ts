@@ -8,6 +8,7 @@ import { dockingDisplay, pillBounds, parseNativePoint, type Point } from './geom
 import { setSharedGreeting } from './greeting.js';
 import { interactions, type ChatInteraction } from '../devices/interactions.js';
 import { handoffPresentation } from '../devices/handoffPresentation.js';
+import { onSharedLook, sharedLook } from '../look/sharedLook.js';
 
 let controller: ReturnType<typeof createSurfaceCoordinator> | undefined;
 export const studyPresentation = new EventEmitter();
@@ -77,6 +78,15 @@ export function createSurfaceCoordinator(win: BrowserWindow) {
     write(`DECISIONS ${encode(JSON.stringify({count:ids.length}))}`);
   };
   const stopDecisions = interactions.subscribe(() => flushDecisions());
+  // Study's cursor follows the cross-device palette's lead color (the same one phone/watch use).
+  let sentCursor = '';
+  const flushCursor = () => {
+    const color = sharedLook()?.colors[0];
+    if (!peer || !color || color === sentCursor) return;
+    sentCursor = color;
+    write(`SET CursorColorHex ${encode(color)}`);
+  };
+  const stopLook = onSharedLook(() => flushCursor());
   const stopHandoff=handoffPresentation.subscribe(sendHandoff);
   const restoreHandoff=()=>{const state=handoffPresentation.snapshot();if(state)sendHandoff(state);};
   const flushPreview = () => {
@@ -151,6 +161,7 @@ export function createSurfaceCoordinator(win: BrowserWindow) {
           if (line !== `AUTH ${token}` || peer) { socket.destroy(); return; }
           clearTimeout(timeout); authenticated = true; peer = socket;
           write(floating || capturing ? 'HIDE' : 'NOTCH');
+          sentCursor = ''; flushCursor();
           continue;
         }
         if (line === 'SHOWN') {
@@ -198,7 +209,7 @@ export function createSurfaceCoordinator(win: BrowserWindow) {
       clearTimeout(timeout);
       if (peer !== socket) return;
       transfer++; peer = undefined; hidden = undefined;
-      studyCaptions = false; nativeDecisions = false; sentDecisions = '';
+      studyCaptions = false; nativeDecisions = false; sentDecisions = ''; sentCursor = '';
       for (const pending of studyWaiters.values()) { clearTimeout(pending.timer); pending.reject(Error('Study connection ended. Check the chat before retrying.')); }
       studyWaiters.clear();
       if (!win.isDestroyed()) win.showInactive();
@@ -221,7 +232,7 @@ export function createSurfaceCoordinator(win: BrowserWindow) {
   win.on('moved', moved);
   win.on('show', () => { if (peer && !floating && !capturing) { floating = true; write('HIDE'); } });
   const dispose = () => {
-    stopHandoff(); stopDecisions();
+    stopHandoff(); stopDecisions(); stopLook();
     write('NOTCH'); peer?.destroy(); server.close();
     if (ready) clearTimeout(ready.timer);
     clearTimeout(idleTimer);

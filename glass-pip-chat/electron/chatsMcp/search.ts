@@ -2,6 +2,7 @@
 // about X". Reads transcripts through the same loaders the sidebar uses; a
 // chat is re-read only when its updatedAt changes. No embeddings, no copies on disk.
 import type { AgentHistoryMessage, AgentProvider, AgentSessionSummary } from '../agent/types.js';
+import { AGENT_PROVIDERS } from '../agent/providers.js';
 
 export interface IndexedChat {
   provider: AgentProvider;
@@ -104,7 +105,7 @@ export class ChatIndex {
   }
 
   private async doRefresh(): Promise<void> {
-    const lists = await Promise.allSettled((['claude', 'codex'] as const).map(p => this.loaders.list(p, this.perProvider)));
+    const lists = await Promise.allSettled(AGENT_PROVIDERS.map(p => this.loaders.list(p, this.perProvider)));
     const summaries = lists.flatMap(r => (r.status === 'fulfilled' ? r.value : []));
     const seen = new Set<string>();
     const stale = summaries.filter(s => {

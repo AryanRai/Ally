@@ -4,6 +4,7 @@ import { loadAgentSessionAsync } from '../agent/sessions.js';
 import { loadCodexChat } from '../agent/codexHistory.js';
 import { isManagedSessionRunning } from '../agent/runningSessions.js';
 import type { AgentProvider, AgentSessionSnapshot } from '../agent/types.js';
+import { parseChatKey } from '../agent/providers.js';
 import type { ReplyNotice } from '../notifications.js';
 import { deviceHistoryReply, replyPreview } from '../watch/presentation.js';
 
@@ -23,9 +24,9 @@ export class UnreadReplyFeed {
     const candidates=this.deps.states().filter(s => s.unread && s.revision && this.seen.get(s.key)!==s.revision).slice(0,16);
     for(const state of candidates) {
       if(this.stopped) return;
-      const match=/^(codex|claude):([\w-]{8,100})$/.exec(state.key);
-      if(!match) continue;
-      const provider=match[1] as AgentProvider, id=match[2];
+      const parsed = parseChatKey(state.key);
+      if(!parsed) continue;
+      const { provider, id } = parsed;
       if(this.deps.busy(provider,id)) continue;
       try {
         if (provider === 'codex') await resolveCodexDiscovery(id);

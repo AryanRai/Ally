@@ -49,7 +49,11 @@ class PhoneNotchActivity:ComponentActivity() {
                     if(phone.approval!=null && requests.none{it.optString("id")==phone.approval?.optString("id")}){
                         ChatApproval(phone.approval!!,phone.loading){action,values->model.answer(action,values)}
                     }
-                    if(status.lead?.kind in setOf("notification","timer")) {
+                    if(status.lead?.kind=="call"){
+                        Text(status.lead?.detail.orEmpty(),fontSize=14.sp)
+                        NotchButton(if(dev.ally.phone.call.AllyCall.active())"Open call" else "Move call here"){startActivity(android.content.Intent(this@PhoneNotchActivity,dev.ally.phone.call.AllyCallActivity::class.java).putExtra(dev.ally.phone.call.AllyCallActivity.EXTRA_JOIN,!dev.ally.phone.call.AllyCall.active()));finish()}
+                        if(dev.ally.phone.call.AllyCall.active())NotchButton("End call"){dev.ally.phone.call.AllyCall.end()}
+                    }else if(status.lead?.kind in setOf("notification","timer")) {
                         Text(status.lead?.detail.orEmpty(),fontSize=14.sp)
                         NotchButton("Open notification"){NotchEvents.open(this@PhoneNotchActivity,status.lead?.key.orEmpty());finish()}
                     }else if(status.lead?.kind=="media"){

@@ -3,23 +3,23 @@ import { GoogleAuth } from 'google-auth-library';
 import type { SpeechSettings } from './settings.js';
 import type { Recognition, SpeechEvent } from './streaming.js';
 
-export function geminiLiveUrl(settings: SpeechSettings): string {
+export function geminiLiveUrl(settings: SpeechSettings, region?: string): string {
   if (!/^[a-z][a-z0-9-]{4,62}$/.test(settings.project)) throw new Error('Select your Google Cloud project in Voice settings.');
-  const location = settings.geminiLocation ?? 'global';
-  if (!['global', 'us', 'eu'].includes(location)) throw new Error('Unsupported Gemini speech location.');
+  const location = region ?? settings.geminiLocation ?? 'global';
+  if (!['global', 'us', 'eu'].includes(location) && !/^[a-z]+-[a-z]+[0-9]$/.test(location)) throw new Error('Unsupported Gemini speech location.');
   return `wss://${location === 'global' ? '' : location + '-'}aiplatform.googleapis.com/ws/google.cloud.aiplatform.v1beta1.LlmBidiService/BidiGenerateContent`;
 }
-async function connect(settings: SpeechSettings): Promise<WebSocket> {
-  const url = geminiLiveUrl(settings);
+export async function connectGeminiLive(settings: SpeechSettings, region?: string, version: 'v1' | 'v1beta1' = 'v1beta1'): Promise<WebSocket> {
+  const url = geminiLiveUrl(settings, region).replace('.v1beta1.', '.' + version + '.');
   const auth = new GoogleAuth({ projectId: settings.project, scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
   const client = await auth.getClient(), access = await client.getAccessToken();
   if (!access.token) throw new Error('Google Cloud credentials are unavailable.');
-  return new WebSocket(url, { headers: { Authorization: `Bearer ${access.token}`, 'x-goog-user-project': settings.project }, maxPayload: 256_000, handshakeTimeout: 10_000 });
+  return new WebSocket(url, { headers: { Authorization: `Bearer ${access.token}`, 'x-goog-user-project': settings.project }, maxPayload: version === 'v1' ? 2_000_000 : 256_000, handshakeTimeout: 10_000 });
 }
 
 /** Transcription only: no tools, system prompt, generated answers or model audio. */
 export function recognizeGeminiLive(settings: SpeechSettings, emit: (event: Omit<SpeechEvent, 'id'>) => void,
-  open: () => Promise<WebSocket> = () => connect(settings)): Recognition {
+  open: () => Promise<WebSocket> = () => connectGeminiLive(settings)): Recognition {
   geminiLiveUrl(settings);
   settings = { ...settings }; // A shared settings change applies to the next utterance.
   let socket: WebSocket | undefined, done = false, ready = false, ending = false, total = 0, text = '';

@@ -30,6 +30,6 @@ it('launches in the original project, retaining UUID, permission, working folder
   expect(args).not.toContain('--fork-session');
   const context = fs.readFileSync(args![args!.indexOf('--append-system-prompt-file') + 1], 'utf8');
   expect(context).toContain('Keep the robot instructions.'); expect(context).toContain('Work from the requested subfolder.');
-  expect(child.stdin.read().toString()).toBe('original unsent message');
+  expect(JSON.parse(child.stdin.read().toString()).message.content).toEqual([{ type: 'text', text: 'original unsent message' }]);
   child.emit('close', 0);
 });

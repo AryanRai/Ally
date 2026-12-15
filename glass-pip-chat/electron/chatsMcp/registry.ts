@@ -26,8 +26,9 @@ export function serverUrl(caller?: string): string {
  * MCP servers to hand an agent run: ally_chats, carrying the calling chat's
  * identity, except for throwaway runs and turns that are answering a forward.
  */
-export function allyChatsMcpServers(opts: { provider: string; sessionId?: string; ephemeral?: boolean }): Record<string, string> {
+export function allyChatsMcpServers(opts: { provider: string; sessionId?: string; newSessionId?: string; ephemeral?: boolean }): Record<string, string> {
   if (!endpoint || opts.ephemeral) return {};
   if (opts.sessionId && forwarding.has(`${opts.provider}:${opts.sessionId}`)) return {};
-  return { [SERVER_NAME]: serverUrl(opts.sessionId ? `${opts.provider}:${opts.sessionId}` : undefined) };
+  const id = opts.sessionId ?? opts.newSessionId;
+  return { [SERVER_NAME]: serverUrl(id ? `${opts.provider}:${id}` : undefined) };
 }

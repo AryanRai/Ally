@@ -21,7 +21,12 @@ import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Button
 
 @Composable
-internal fun AppearanceScreen(look: WatchLook, change: (WatchLook) -> Unit, back: () -> Unit) {
+internal fun AppearanceScreen(look: WatchLook, change: (WatchLook) -> Unit, back: () -> Unit, matchPc: (Boolean) -> Unit = {}) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val matching = look.colorsOverride != null
+    val hasPc = remember(look) { dev.ally.device.SharedLook.load(context) != null }
+    // A manual pick here means "my own look": stop following the PC.
+    fun pick(next: WatchLook) { if (matching) matchPc(false); change(next.copy(colorsOverride = null, glowStyle = "default")) }
     var picker by rememberSaveable { mutableStateOf("") }
     BackHandler { if (picker.isNotEmpty()) picker = "" else back() }
     // Each picker starts at the top; returning restores the main appearance scroll position.
@@ -41,6 +46,7 @@ internal fun AppearanceScreen(look: WatchLook, change: (WatchLook) -> Unit, back
             Button(onClick = { picker = "style" }, modifier = Modifier.fillMaxWidth()) { Text("Orb · ${look.style.label}", fontSize = 12.sp) }
             Button(onClick = { picker = "palette" }, modifier = Modifier.fillMaxWidth()) { Text("Theme · ${look.palette.label}", fontSize = 12.sp) }
             Button(onClick = { picker = "glow" }, modifier = Modifier.fillMaxWidth()) { Text("Glow · ${look.glow.label}", fontSize = 12.sp) }
+            if (hasPc) LookToggle("Match PC", matching) { matchPc(it) }
             LookToggle("Listening eyes", look.listeningEyes) { change(look.copy(listeningEyes = it)) }
             LookToggle("Reduced motion", look.reducedMotion) { change(look.copy(reducedMotion = it)) }
             LookToggle("Flow background", look.backdrop) { change(look.copy(backdrop = it)) }
@@ -50,13 +56,13 @@ internal fun AppearanceScreen(look: WatchLook, change: (WatchLook) -> Unit, back
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 when (picker) {
                     "style" -> OrbStyle.entries.forEach { style ->
-                        LookChoice(style.label, look.style == style, look.copy(style = style)) { change(look.copy(style = style)) }
+                        LookChoice(style.label, look.style == style, look.copy(style = style)) { pick(look.copy(style = style)) }
                     }
                     "palette" -> OrbPalette.entries.forEach { palette ->
-                        LookChoice(palette.label, look.palette == palette, look.copy(palette = palette)) { change(look.copy(palette = palette)) }
+                        LookChoice(palette.label, !matching && look.palette == palette, look.copy(palette = palette)) { pick(look.copy(palette = palette)) }
                     }
                     "glow" -> GlowLevel.entries.forEach { glow ->
-                        LookChoice(glow.label, look.glow == glow, null) { change(look.copy(glow = glow)) }
+                        LookChoice(glow.label, look.glow == glow, null) { pick(look.copy(glow = glow)) }
                     }
                 }
             }

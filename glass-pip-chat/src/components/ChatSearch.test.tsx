@@ -21,7 +21,7 @@ it('debounces, shows provider/folder/snippet and opens results through the row p
   expect(search).toHaveBeenCalledWith('watch speech');
   expect(option).toHaveTextContent('Codex · Ally');
   expect(option).toHaveTextContent('…about Watch speech…');
-  expect(screen.queryByText('Recent & unread')?.closest('.hidden')).toBeTruthy();
+  expect(screen.queryByRole('tablist', { name: 'Sidebar view' })?.closest('.hidden')).toBeTruthy();
 
   fireEvent.click(option);
   expect(onOpenAgentSession).toHaveBeenCalledWith(expect.objectContaining({ provider: 'codex', id: 'old-1', title: 'Watch speech' }));
@@ -49,7 +49,7 @@ it('ignores a slow stale answer and clears on Escape', async () => {
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(input).toHaveValue('');
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-  expect(screen.getByText('Recent & unread').closest('.hidden')).toBeNull();
+  expect(screen.getByRole('tablist', { name: 'Sidebar view' }).closest('.hidden')).toBeNull();
 });
 
 it('searches again while transcripts are still being indexed', async () => {

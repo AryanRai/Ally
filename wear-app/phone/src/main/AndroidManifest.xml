@@ -2,6 +2,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
@@ -63,6 +65,11 @@
         <service android:name=".PhysicalTapService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <activity android:name="dev.ally.device.DeviceAccessActivity" android:exported="false" />
         <activity android:name=".PhoneStreamActivity" android:exported="false" />
+        <activity android:name=".call.AllyCallActivity" android:windowSoftInputMode="adjustResize" android:exported="false" android:launchMode="singleTop" android:showWhenLocked="false" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name=".call.ChiefThreadActivity" android:exported="false" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize" android:theme="@android:style/Theme.Black.NoTitleBar" />
+        <activity android:name=".call.CallReturnActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:launchMode="singleInstance" android:excludeFromRecents="true" android:noHistory="true" android:taskAffinity="" />
+        <service android:name=".call.AllyCallService" android:exported="false" android:foregroundServiceType="microphone" />
+        <service android:name=".call.CallScreenShareService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <service android:name=".PhoneStreamService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <activity android:name=".PhysicalTapSettingsActivity" android:exported="false" />
         <activity android:name=".MediaHandoffActivity" android:exported="false" />
@@ -82,7 +89,7 @@
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.attachments" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/attachment_paths" />
         </provider>
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:theme="@style/AllyMainGlass" android:windowSoftInputMode="adjustResize">
             <intent-filter><action android:name="android.intent.action.ASSIST" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>

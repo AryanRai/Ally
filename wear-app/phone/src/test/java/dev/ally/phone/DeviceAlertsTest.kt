@@ -30,4 +30,14 @@ class DeviceAlertsTest {
         assertFalse(DeviceAlerts.unread(approval)); assertTrue(DeviceAlerts.blocking(approval,1600))
         assertFalse(DeviceAlerts.blocking(approval,2000))
     }
+    @Test fun notificationsReadLikeChatAppsAndNameTheEngine() {
+        val reply=JSONObject().put("id","reply:1").put("chatId","codex:abc").put("title","Fix login").put("body","Done, tests pass.")
+        assertEquals(Triple("Fix login","Done, tests pass.","Codex"),DeviceAlerts.headline(reply))
+        val approval=JSONObject().put("id","a").put("interaction",true).put("kind","approval").put("chatId","claude:s1").put("title","Run npm test").put("detail","npm test")
+        assertEquals(Triple("Claude Code needs your OK","Run npm test · npm test","Claude Code"),DeviceAlerts.headline(approval))
+        val question=JSONObject().put("id","q").put("interaction",true).put("kind","question").put("title","Which branch?")
+        assertEquals("Ally has a question",DeviceAlerts.headline(question).first)
+        val command=JSONObject().put("id","c").put("command",true).put("action","phone_open_url").put("title","example.com")
+        assertEquals("Allow open url?",DeviceAlerts.headline(command).first)
+    }
 }

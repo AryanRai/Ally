@@ -128,7 +128,7 @@ class PhoneNotchService:Service() {
                 val cy=centerY.coerceIn(radius+3*d,height-radius-3*d)
                 val power=context.getSystemService(PowerManager::class.java)
                 val animate=NotchPolicy.haloAnimation(look.reducedMotion,power.isPowerSaveMode,android.animation.ValueAnimator.areAnimatorsEnabled(),state.active>0 || state.lead?.kind in setOf("voice","speech","control"))
-                val colors=look.palette.colors.map{it.toArgb()}.let{(it+it.first()).toIntArray()}
+                val colors=look.colors.map{it.toArgb()}.let{(it+it.first()).toIntArray()}
                 val shader=SweepGradient(cx,cy,colors,null)
                 if(animate)shader.setLocalMatrix(Matrix().apply{setRotate((SystemClock.uptimeMillis()%6000)/6000f*360,cx,cy)})
                 p.style=Paint.Style.STROKE;p.shader=shader
@@ -146,7 +146,7 @@ class PhoneNotchService:Service() {
             }
             p.style=Paint.Style.FILL;p.color=Color.rgb(12,12,13);canvas.drawRoundRect(0f,0f,width.toFloat(),height.toFloat(),24*d,24*d,p)
             val dotX=17*d;val dotY=height/2f
-            val palette=look.palette.colors.map{it.toArgb()}
+            val palette=look.colors.map{it.toArgb()}
             if(look.glow!=GlowLevel.OFF){
                 p.shader=RadialGradient(dotX,dotY,11*d,palette[1],Color.TRANSPARENT,Shader.TileMode.CLAMP)
                 p.alpha=(150*look.glow.strength).toInt().coerceAtMost(235)

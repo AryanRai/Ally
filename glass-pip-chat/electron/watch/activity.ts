@@ -1,10 +1,24 @@
 import { updateActivityTimeline, type ActivityEntry } from './activityTimeline.js';
 import type { AgentEvent, AgentUsage } from '../agent/types.js';
 import { browserActivity } from '../agent/browserActivity.js';
+import { foldPlan, isPlanTool, type AgentPlan, type PlanToolCall } from '../agent/agentPlan.js';
 import type { DeviceAttachment, DeviceMedia } from './media.js';
 
 export interface WatchActivity { id: string; name: string; status: 'running' | 'done' | 'error' | 'interrupted'; detail: string; kind?: 'browser' | 'other'; context?: string; attachments?: DeviceAttachment[]; startedAt?: number; endedAt?: number }
-export interface ActivityState { steps: WatchActivity[]; timeline?: ActivityEntry[]; durationMs?: number; usage?: AgentUsage }
+export interface ActivityState { steps: WatchActivity[]; timeline?: ActivityEntry[]; plan?: AgentPlan; durationMs?: number; usage?: AgentUsage }
+
+/** Plan tool calls seen so far, kept off the turn object so they never ride along in payloads. */
+const planCalls = new WeakMap<ActivityState, Array<PlanToolCall & { id: string }>>();
+
+/** The agent's own todo list (TodoWrite, TaskCreate/Update, Codex plan), folded the way the desktop PlanCard does. */
+function recordPlan(state: ActivityState, event: AgentEvent): void {
+  const calls = planCalls.get(state) ?? [];
+  if (event.kind === 'tool_start' && isPlanTool(event.name)) { const known = calls.findIndex(c => c.id === event.id); if (known >= 0) calls.splice(known, 1); calls.push({ id: event.id, name: event.name, parameters: event.input ?? {}, status: 'executing' }); planCalls.set(state, calls); }
+  else if (event.kind === 'tool_update') { const call = calls.find(c => c.id === event.id); if (!call) return; call.parameters = event.input; }
+  else if (event.kind === 'tool_end') { const call = calls.find(c => c.id === event.id); if (!call) return; call.status = event.isError ? 'error' : 'success'; call.result = event.output; }
+  else return;
+  if (calls.length) state.plan = foldPlan(calls) ?? undefined;
+}
 
 /** Live phone/watch status uses the same classification as the activity details. */
 export function liveActivity(steps: WatchActivity[]): string {
@@ -26,6 +40,7 @@ export function describeActivityInput(input: Record<string, unknown>): string {
 
 export function recordActivity(state: ActivityState, event: AgentEvent, media?: DeviceMedia): void {
   state.timeline = updateActivityTimeline(state.timeline, event);
+  recordPlan(state, event);
   if (event.kind === 'tool_start') {
     const step: WatchActivity = { id: event.id, name: event.name.slice(0, 100), status: 'running', startedAt: Date.now(), detail: describeActivityInput(event.input ?? {}), ...(browserActivity(event.name, event.input) ?? (/cua_repl/i.test(event.name) ? { kind: 'other' as const } : {})) };
     const index = state.steps.findIndex(s => s.id === event.id);

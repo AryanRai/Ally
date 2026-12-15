@@ -31,6 +31,12 @@ class AllyAssistantService : VoiceInteractionService() {
             val flags = if (phone && screenContext) VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT else 0
             service.showSession(Bundle().apply { putBoolean("allyNoScreenContext", !screenContext) }, flags); return true
         }
+        /** Reopens the overlay on the running Chief call (the status-bar call chip). */
+        fun showChief(): Boolean {
+            val service = current?.get() ?: return false
+            if(service.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) return false
+            service.showSession(Bundle().apply { putBoolean("allyChief", true); putBoolean("allyNoScreenContext", true) }, 0); return true
+        }
         fun showMonitor(): Boolean {
             val service = current?.get() ?: return false
             if(service.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) return false
@@ -94,8 +100,64 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
     }, { host.haloAppearance() }).also { sheet = it }
     private var screenToken = 0L
     private var screenJob: Job? = null
+    // Chief mode: the power button opens a direct call with the Chief of Staff instead of the chat picker.
+    private var chiefMode = false
+    private var chiefJob: Job? = null
+    private fun wantsChief(args: Bundle?) = !context.resources.configuration.isScreenRound && args?.getBoolean("allyMonitorOnly") != true &&
+        !context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked && host.chiefAvailable() &&
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+        (host.chiefActive() || args?.getBoolean("allyChief") == true || !DeviceLink.prefs(context).getBoolean("muted", false))
+    private fun startChief() {
+        val panel = sheet.chiefPanel ?: return fallBack(null)
+        host.chiefDockVisible(true)
+        val reopened = host.chiefActive()
+        panel.onText = { host.chiefText(it) }
+        panel.onMute = { AssistantHaptics.play(context, AssistantHaptics.Cue.MUTE); host.chiefMute(it) }
+        panel.onEnd = { AssistantHaptics.play(context, AssistantHaptics.Cue.END); host.chiefEnd(); hide() }
+        panel.onOpen = {
+            host.chiefTextMode(false)
+            sheet.voiceDock(true)
+        }
+        panel.onClose = { hide() }
+        if (!reopened) panel.recent(null)
+        host.chiefRecent { line -> panel.recent(line) }
+        panel.onExpand = { host.chiefLiveIntent("open")?.let { startAssistantActivity(it) }; hide() }
+        sheet.chiefLiveDock?.apply {
+            onText = {
+                host.chiefTextMode(true)
+                sheet.voiceDock(false, focusText = true)
+            }
+            onMute = { panel.toggleMute() }
+        }
+        host.chiefStart()
+        chiefJob?.cancel(); chiefJob = scope.launch {
+            // The shared call state outlives calls: ignore a previous call's "ended" until this one starts.
+            var started = false
+            var wasLive = reopened // reopened on a running call: no Live cue
+            val watchdog = launch { delay(4000); if (!started) fallBack("Couldn't start the call") }
+            host.chief.collect { s ->
+                if (s.status == "connecting" || s.status == "live") { if (!started) watchdog.cancel(); started = true }
+                if (s.status == "live" && !wasLive) AssistantHaptics.play(context, AssistantHaptics.Cue.LIVE_START)
+                wasLive = s.status == "live"
+                if (!started) return@collect
+                if (s.status == "ended" && s.error != null && s.lines.isEmpty()) { fallBack(s.error); return@collect }
+                sheet.renderChief(s)
+            }
+        }
+    }
+    /** The Chief can't be reached (PC offline, no Gemini Live): keep the classic chat flow with text and local voice. */
+    private fun fallBack(reason: String?) {
+        if (!chiefMode) return
+        android.util.Log.i("AllyChief", "fallback: $reason")
+        chiefMode = false; chiefJob?.cancel(); chiefJob = null
+        host.chiefDockVisible(false)
+        sheet.chief(false)
+        entry.activate()
+        sheet.notice("Chief unavailable${reason?.let { " · $it" } ?: ""} Talking to a chat instead.")
+    }
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
         super.onPrepareShow(args, showFlags)
+        chiefMode = wantsChief(args)
         screenJob?.cancel()
         val allow = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_WATCH) &&
             args?.getBoolean("allyMonitorOnly") != true && args?.getBoolean("allyNoScreenContext") != true &&
@@ -107,6 +169,14 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
     }
     override fun onHandleScreenshot(screenshot: android.graphics.Bitmap?) {
         val token = screenToken
+        // Keep the transition frame local. The call separately honors the screen-context setting below.
+        val unlocked = !context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked
+        // The Chief card frosts a small blurred copy of this frame; it never leaves the overlay.
+        sheet.backdrop(if (unlocked) screenshot else null)
+        if (screenshot != null && unlocked) {
+            runCatching { screenshot.copy(android.graphics.Bitmap.Config.ARGB_8888, false) }
+                .getOrNull()?.let { sheet.squeeze(it) }
+        }
         if (!entry.screenAccepts(token)) { screenshot?.recycle(); return }
         if (screenshot == null) { entry.screenshot(token, null); return }
         screenJob = scope.launch {
@@ -119,6 +189,7 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
                         if (screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out) && out.size() <= 20 * 1024 * 1024) out.toByteArray() else null
                     }
                 }
+                if (chiefMode) withContext(Dispatchers.Default) { chiefFrame(screenshot) }?.let { host.chiefImage(it) }
                 entry.screenshot(token, bytes); bytes = null
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { entry.screenshot(token, null) }
@@ -164,7 +235,8 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
         host.presentationVisible(true)
         window?.window?.apply {
             val round=context.resources.configuration.isScreenRound
-            setLayout(context.resources.displayMetrics.widthPixels - dp(if(round) 48 else 24), if(round) WindowManager.LayoutParams.WRAP_CONTENT else WindowManager.LayoutParams.MATCH_PARENT)
+            setLayout(if (round) context.resources.displayMetrics.widthPixels - dp(48) else WindowManager.LayoutParams.MATCH_PARENT,
+                if (round) WindowManager.LayoutParams.WRAP_CONTENT else WindowManager.LayoutParams.MATCH_PARENT)
             setGravity(Gravity.BOTTOM)
             attributes=attributes.apply {
                 y=if(round) dp(26) else 0
@@ -195,7 +267,10 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
             blurListener?.let { manager.removeCrossWindowBlurEnabledListener(it) }
             blurListener=Consumer<Boolean> { enabled -> glass(enabled) }.also { manager.addCrossWindowBlurEnabledListener(context.mainExecutor,it) }
         }
+        sheet.chief(chiefMode)
+        sheet.voiceDock(false)
         sheet.reveal()
+        if (!context.resources.configuration.isScreenRound) AssistantHaptics.play(context, AssistantHaptics.Cue.INVOKE)
         hold.abort()
         activity.start()
         observe?.cancel(); observe = scope.launch { combine(host.snapshots, entry.state, activity.state, DeviceLink.inbox) { snapshot, _, agents, _ -> entry.overlay(snapshot) to agents }.collect { (snapshot, agents) ->
@@ -210,20 +285,24 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
         // Explicit invocation owns automatic capture; Android need not forward
         // the original power press/release. Later orb gestures remain hold-to-talk.
         if(args?.getBoolean("allyMonitorOnly") == true) { if(browse()) sheet.openMonitor() }
+        else if (chiefMode) startChief()
         else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED && !DeviceLink.prefs(context).getBoolean("muted", false)) entry.activate()
         else sheet.message("Open Ally to enable the microphone, or unpause voice")
     }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode in assistantKeys && chiefMode) return true // the Chief call is already an open mic
         if (keyCode in assistantKeys) { if (!entry.automaticRecording && !context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) hold.down(); return true }; return super.onKeyDown(keyCode, event)
     }
     override fun onComputeInsets(outInsets: Insets) {
         super.onComputeInsets(outInsets)
         if(!context.resources.configuration.isScreenRound && ::sheet.isInitialized) {
-            outInsets.touchableInsets=Insets.TOUCHABLE_INSETS_REGION
-            outInsets.touchableRegion.set(sheet.panelBounds())
+            // The whole screen takes touches: a tap off the panel lands on the sheet's backdrop, which
+            // dismisses (Gemini-style) instead of passing through to the app or home screen behind.
+            outInsets.touchableInsets=Insets.TOUCHABLE_INSETS_FRAME
         }
     }
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode in assistantKeys && chiefMode) return true
         if (keyCode in assistantKeys) { if(event.isCanceled) hold.abort() else hold.up(); return true }; return super.onKeyUp(keyCode, event)
     }
     private fun expand() {
@@ -234,8 +313,24 @@ private class AllyAssistantSession(context: android.content.Context) : VoiceInte
             hide()
         }
     }
-    override fun onHide() { host.presentationVisible(false); if(Build.VERSION.SDK_INT>=31) blurListener?.let { manager.removeCrossWindowBlurEnabledListener(it) }; blurListener=null; activity.stop(); refreshSelected?.cancel(); entry.pause(); entry.releaseScreen(); screenJob?.cancel(); hold.abort(); observe?.cancel(); if(::sheet.isInitialized) sheet.pause(); AssistantVisibility.visible = false; super.onHide() }
-    override fun onDestroy() { host.presentationVisible(false); if(Build.VERSION.SDK_INT>=31) blurListener?.let { manager.removeCrossWindowBlurEnabledListener(it) }; blurListener=null; activity.stop(); refreshSelected?.cancel(); entry.cancelCapture(); entry.releaseScreen(); screenJob?.cancel(); hold.abort(); scope.cancel(); if(::sheet.isInitialized) sheet.pause(); AssistantVisibility.visible = false; super.onDestroy() }
+    // Closing the overlay backgrounds a Chief call (status-bar chip brings it back); only End hangs up.
+    override fun onHide() { host.chiefDockVisible(false); chiefJob?.cancel(); chiefJob = null; host.presentationVisible(false); if(Build.VERSION.SDK_INT>=31) blurListener?.let { manager.removeCrossWindowBlurEnabledListener(it) }; blurListener=null; activity.stop(); refreshSelected?.cancel(); entry.pause(); entry.releaseScreen(); screenJob?.cancel(); hold.abort(); observe?.cancel(); if(::sheet.isInitialized) sheet.pause(); AssistantVisibility.visible = false; super.onHide() }
+    override fun onDestroy() { host.chiefDockVisible(false); host.presentationVisible(false); if(Build.VERSION.SDK_INT>=31) blurListener?.let { manager.removeCrossWindowBlurEnabledListener(it) }; blurListener=null; activity.stop(); refreshSelected?.cancel(); entry.cancelCapture(); entry.releaseScreen(); screenJob?.cancel(); hold.abort(); scope.cancel(); if(::sheet.isInitialized) sheet.pause(); AssistantVisibility.visible = false; super.onDestroy() }
     companion object { val assistantKeys = intArrayOf(KeyEvent.KEYCODE_ASSIST, KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_POWER) }
 }
 
+
+/** The OS-provided pre-overlay screenshot as one small JPEG frame for the Chief (the call's image limit is 400 KB). */
+internal fun chiefFrame(screenshot: android.graphics.Bitmap): ByteArray? = runCatching {
+    val scale = minOf(1f, 960f / maxOf(screenshot.width, screenshot.height))
+    val frame = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(screenshot, (screenshot.width * scale).toInt(), (screenshot.height * scale).toInt(), true) else screenshot
+    try {
+        var quality = 75
+        var out: ByteArray
+        do {
+            out = java.io.ByteArrayOutputStream().use { frame.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it); it.toByteArray() }
+            quality -= 15
+        } while (out.size > 380_000 && quality > 20)
+        out.takeIf { it.size <= 380_000 }
+    } finally { if (frame !== screenshot) frame.recycle() }
+}.getOrNull()

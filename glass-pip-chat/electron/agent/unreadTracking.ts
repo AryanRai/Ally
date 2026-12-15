@@ -6,14 +6,15 @@ import { loadAgentSessionAsync } from './sessions.js';
 import { loadCodexChat } from './codexHistory.js';
 import { completeUnread, chatKey, trackUnread, trackedUnread } from './unread.js';
 import type { AgentSessionSummary } from './types.js';
+import { parseChatKey } from './providers.js';
 /** Track external running -> finished with read-only history confirmation.
  * A disappearing/offline row alone never means a completed unread reply. */
 export function startUnreadTracking() {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout>;
   const pending = new Map<string, AgentSessionSummary>(trackedUnread().flatMap(key => {
-    const match = /^(codex|claude):(.+)$/.exec(key);
-    return match ? [[key, { provider: match[1] as AgentSessionSummary['provider'], id: match[2], title: '', updatedAt: 0 }]] : [];
+    const parsed = parseChatKey(key);
+    return parsed ? [[key, { provider: parsed.provider, id: parsed.id, title: '', updatedAt: 0 }]] : [];
   }));
   const poll = async () => {
     const w = getWindow();

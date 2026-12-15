@@ -9,9 +9,10 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { resolveAgentBinary } from './binaries.js';
+import { detectAntigravityHub, listAntigravityLsModels } from './antigravityLs.js';
 import { startAgentRun, steerAgentRun, stopAgentRun, stopAllAgentRuns, canStopAgentSession, stopAgentSession } from './runner.js';
 import { listRunningSessions } from './runningSessions.js';
-import { listAgentModels, listAgentSessions, loadAgentSessionAsync } from './sessions.js';
+import { listAgentModels, listAgentSessionsAsync, loadAgentSessionAsync } from './sessions.js';
 import { readAgentMonitor } from './agentMonitor.js';
 import { watchAgentSessions } from './sessionWatch.js';
 import { configureCodexMigrations } from './codexMigration.js';
@@ -25,6 +26,7 @@ import { chatSelection, type SharedChatSelection } from './selection.js';
 import { generateGreeting } from './greeting.js';
 import { registerCodexAccountIpc } from './codexAccountIpc.js';
 import { registerClaudeLoginIpc } from './claudeLogin.js';
+import { registerClaudeAccountIpc } from './claudeAccountIpc.js';
 import { desktopInteraction } from './desktopApprovals.js';
 import { startNativeDesktopApprovals } from './nativeDesktopApprovals.js';
 import { localImage } from './localImage.js';
@@ -32,6 +34,7 @@ import { startWatchBridge } from '../watch/bridge.js';
 import { liveStudyReplies } from '../watch/liveStudyReply.js';
 import { presentDecisionOnNative, revealFloatingSurface } from '../surface/coordinator.js';
 import type { AgentConfig, AgentProvider, AgentRunOptions } from './types.js';
+import { CHAT_KEY_RE, isAgentProvider } from './providers.js';
 import { registerSettingsTool } from './settingsTool.js';
 
 const CONFIG_FILE = () => path.join(app.getPath('userData'), 'agent-config.json');
@@ -86,8 +89,9 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
     const stopBridge = startWatchBridge(() => config);
     if (stopBridge) app.on('will-quit', stopBridge);
   });
-  const binPath = (provider: AgentProvider) => (provider === 'claude' ? config.claudePath : config.codexPath);
+  const binPath = (provider: AgentProvider) => provider === 'claude' ? config.claudePath : provider === 'codex' ? config.codexPath : undefined;
   registerClaudeLoginIpc(getWindow, () => config.claudePath);
+  registerClaudeAccountIpc(getWindow, () => config.claudePath);
 
   ipcMain.handle('agent:getConfig', () => ({ ...config, homeCwd: app.getPath('home') }));
 
@@ -105,23 +109,45 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
   app.on('will-quit', stopSettingsTool);
 
   ipcMain.handle('agent:status', async () => {
-    const [claude, codex] = await Promise.all([
+    const [claude, codex, agHub, agBin, grok] = await Promise.all([
       resolveAgentBinary('claude', config.claudePath),
       resolveAgentBinary('codex', config.codexPath),
+      detectAntigravityHub().catch(() => null),
+      resolveAgentBinary('antigravity'),
+      resolveAgentBinary('grok'),
     ]);
-    return { claude: { available: !!claude, path: claude }, codex: { available: !!codex, path: codex } };
+    const agPath = agHub ? `${agHub.useTls ? 'https' : 'http'}://${agHub.host}:${agHub.port}` : agBin;
+    return {
+      claude: { available: !!claude, path: claude },
+      codex: { available: !!codex, path: codex },
+      antigravity: { available: !!(agHub || agBin), path: agPath },
+      grok: { available: !!grok, path: grok },
+    };
   });
 
-  ipcMain.handle('agent:listModels', (_, provider: AgentProvider) => listAgentModels(provider));
+  ipcMain.handle('agent:listModels', async (_, provider: AgentProvider) => {
+    if (provider === 'antigravity') {
+      try {
+        const hub = await detectAntigravityHub();
+        if (hub) {
+          const { models, defaultModel } = await listAntigravityLsModels(hub);
+          hub.defaultModel = defaultModel;
+          if (models.length) return models;
+        }
+      } catch { /* fall back to default entry */ }
+    }
+    return listAgentModels(provider);
+  });
   ipcMain.handle('agent:greeting', (_, provider: AgentProvider, model?: string) => generateGreeting(provider, model, binPath(provider)));
 
   ipcMain.handle('agent:send', async (event, opts: Omit<AgentRunOptions, 'cwd'> & { cwd?: string; robot?: { instructions: string } }) => {
     const sender = event.sender;
     let sessionId = opts.sessionId;
+    const resolvedCwd = opts.cwd && fs.existsSync(opts.cwd) ? opts.cwd : config.defaultCwd;
     return startAgentRun(
       {
         ...opts,
-        cwd: opts.cwd || config.defaultCwd,
+        cwd: resolvedCwd,
         permission: opts.permission ?? config.permission,
         codexDesktop: config.codexDesktop === true,
         robot: opts.robot && {
@@ -132,7 +158,7 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
       },
       (runId, ev) => { if (ev.kind === 'session') sessionId = ev.sessionId; if (!sender.isDestroyed()) sender.send('agent:event', { runId, event: ev }); },
       binPath(opts.provider),
-      opts.provider === 'codex' ? desktopInteraction(() => sessionId ? `${opts.provider}:${sessionId}` : undefined) : undefined,
+      opts.provider === 'codex' || opts.provider === 'claude' ? desktopInteraction(() => sessionId ? `${opts.provider}:${sessionId}` : undefined) : undefined,
       'desktop',
     );
   });
@@ -153,7 +179,7 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
   ipcMain.handle('agent:localImage', (event, source: string) => { fromMain(event); return localImage(source); });
   ipcMain.handle('agent:interactionHistory', (event, chatId: string) => {
     fromMain(event);
-    if (typeof chatId !== 'string' || !/^(codex|claude):[\w-]{8,100}$/.test(chatId)) throw Error('Select the original chat');
+    if (typeof chatId !== 'string' || !CHAT_KEY_RE.test(chatId)) throw Error('Select the original chat');
     return interactions.history(chatId);
   });
   ipcMain.handle('agent:pendingInteractions', event => { fromMain(event);return interactions.list(); });
@@ -165,7 +191,7 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
   });
 
   ipcMain.handle('agent:sessionInput', async (_, provider: AgentProvider, sessionId: string, text: string, requestId: string, mode: 'steer' | 'queue') => {
-    if (!['codex', 'claude'].includes(provider) || typeof sessionId !== 'string' || !sessionId || sessionId.length > 200 || typeof text !== 'string' || !text.trim() || text.length > 12000 || !/^[\w-]{1,80}$/.test(requestId) || !['steer', 'queue'].includes(mode)) throw new Error('Invalid session input');
+    if (!isAgentProvider(provider) || typeof sessionId !== 'string' || !sessionId || sessionId.length > 200 || typeof text !== 'string' || !text.trim() || text.length > 12000 || !/^[\w-]{1,80}$/.test(requestId) || !['steer', 'queue'].includes(mode)) throw new Error('Invalid session input');
     const bridge = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'watch-bridge.json'), 'utf8'));
     if (!bridge.enabled) throw new Error('Enable the phone/watch connection in Ally settings to send input to an external chat. Your draft is kept.');
     const chatId = `${provider}:${sessionId}`;
@@ -181,7 +207,7 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
   ipcMain.handle('agent:steer', (_, runId: string, text: string, requestId: string, mode?: 'auto' | 'steer' | 'queue') => steerAgentRun(runId, text, requestId, mode));
 
   ipcMain.handle('agent:stopSession', (_, provider: AgentProvider, id: string) => {
-    if (!['codex', 'claude'].includes(provider) || typeof id !== 'string' || !id || id.length > 240) throw Error('Invalid chat');
+    if (!isAgentProvider(provider) || typeof id !== 'string' || !id || id.length > 240) throw Error('Invalid chat');
     return stopAgentSession(`${provider}:${id}`);
   });
 
@@ -189,20 +215,20 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
 
   ipcMain.handle('agent:activity', event => { fromMain(event); return readAgentMonitor(); });
   ipcMain.handle('agent:runningSessions', () => listRunningSessions());
-  ipcMain.handle('agent:listSessions', (_, provider: AgentProvider, limit?: number) => provider === 'codex' ? listCodexChats(limit) : listAgentSessions(provider, limit));
+  ipcMain.handle('agent:listSessions', (_, provider: AgentProvider, limit?: number) => provider === 'codex' ? listCodexChats(limit) : listAgentSessionsAsync(provider, limit));
   ipcMain.handle('agent:listSessionsPage', async (event, provider: AgentProvider, cursor?: string) => {
     fromMain(event);
-    if (!['codex', 'claude'].includes(provider) || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 16000))) throw Error('Invalid chat page');
+    if (!isAgentProvider(provider) || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 16000))) throw Error('Invalid chat page');
     if (provider === 'codex') return listCodexChatsPage(30, cursor);
     const offset = cursor === undefined ? 0 : Number(cursor);
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('Invalid chat page');
-    const rows = await listAgentSessions(provider, offset + 31);
+    const rows = await listAgentSessionsAsync(provider, offset + 31);
     return { sessions: rows.slice(offset, offset + 30), nextCursor: rows.length > offset + 30 ? String(offset + 30) : undefined };
   });
 
-  ipcMain.handle('agent:readStates', (_, keys?: string[]) => discoveryReadStates(Array.isArray(keys) ? keys.filter(key => typeof key === 'string' && /^(codex|claude):[\w-]+$/.test(key)) : []));
+  ipcMain.handle('agent:readStates', (_, keys?: string[]) => discoveryReadStates(Array.isArray(keys) ? keys.filter(key => typeof key === 'string' && CHAT_KEY_RE.test(key)) : []));
   ipcMain.handle('agent:markRead', async (_, provider: AgentProvider, id: string, revision: string) => {
-    if (!['codex', 'claude'].includes(provider) || typeof id !== 'string' || typeof revision !== 'string') throw new Error('Invalid read receipt');
+    if (!isAgentProvider(provider) || typeof id !== 'string' || typeof revision !== 'string') throw new Error('Invalid read receipt');
     if (provider === 'codex') await reconcileNativeUnread(id);
     const accepted = acknowledgeUnread(provider, id, revision);
     if (accepted && provider === 'codex') acknowledgeNativeUnread(id);

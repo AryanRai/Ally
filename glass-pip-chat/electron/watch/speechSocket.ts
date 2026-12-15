@@ -7,8 +7,11 @@ import { speechSettings } from '../speech/settings.js';
 export function attachSpeechSocket(server: Server, authorize: (header?: string) => boolean): () => void {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 24_000 });
   server.on('upgrade', (request, socket, head) => {
-    if (request.url === '/v1/devices/live') return; // handled by the companion transport
-    if (request.url !== '/v1/speech/live' || request.headers.origin || !authorize(request.headers.authorization) || sockets.clients.size >= 4) {
+    // Compare paths, not raw URLs: calls arrive as /v1/calls/live?device=phone, and answering those here
+    // would write a 401 onto a socket the call handler already upgraded.
+    const pathname = new URL(request.url ?? '/', 'http://ally').pathname;
+    if (pathname === '/v1/devices/live' || pathname === '/v1/calls/live') return; // handled by the companion transport
+    if (pathname !== '/v1/speech/live' || request.headers.origin || !authorize(request.headers.authorization) || sockets.clients.size >= 4) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); socket.destroy(); return;
     }
     sockets.handleUpgrade(request, socket, head, ws => sockets.emit('connection', ws));

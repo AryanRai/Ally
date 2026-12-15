@@ -23,13 +23,17 @@ class DeviceAccessActivity:ComponentActivity(){
     private lateinit var pair:Button
     private lateinit var maintenance:Button
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
-    private fun label(text:String,size:Float=13f)=TextView(this).apply{this.text=text;textSize=size;setTextColor(Color.LTGRAY);gravity=Gravity.CENTER;setPadding(0,dp(5),0,dp(5))}
+    private var watch=false
+    private fun label(text:String,size:Float=13f)=if(!watch)PageKit.body(this,text) else TextView(this).apply{this.text=text;textSize=size;setTextColor(Color.LTGRAY);gravity=Gravity.CENTER;setPadding(0,dp(5),0,dp(5))}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState);window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val watch=DeviceLink.kind(this)=="watch"
-        box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(if(watch)24 else 20),dp(25),dp(if(watch)24 else 20),dp(24));setBackgroundColor(Color.BLACK)}
-        setContentView(ScrollView(this).apply{addView(box)})
-        box.addView(label("Device access",19f));status=label("");box.addView(status)
+        watch=DeviceLink.kind(this)=="watch"
+        // The watch keeps its compact centred layout; the phone uses the shared page style.
+        if(watch){box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER_HORIZONTAL;setPadding(dp(24),dp(25),dp(24),dp(24));setBackgroundColor(Color.BLACK)}
+            setContentView(ScrollView(this).apply{addView(box)});box.addView(label("Device access",19f))}
+        else{box=PageKit.page(this,"PC access");box.addView(PageKit.heading(this,"Let your PC reach this phone"))
+            box.addView(PageKit.body(this,"When you ask Ally on your PC to mirror or install to this phone, a pairing code appears here for Android's Wireless debugging scanner. It expires on its own; nothing happens until you scan it."))}
+        status=if(watch)label("") else PageKit.note(this);box.addView(status)
         image=ImageView(this).apply{contentDescription="Native Android phone ADB pairing QR";adjustViewBounds=true;setBackgroundColor(Color.WHITE);visibility=View.GONE};box.addView(image,LinearLayout.LayoutParams(-1,-2))
         countdown=label("");box.addView(countdown)
         pair=Button(this).apply{text="Pair phone with PC";setOnClickListener{if(!DeviceAccess.requestPair())status.text="Connect updated Ally on PC and watch first"}};if(watch)box.addView(pair)
@@ -37,7 +41,8 @@ class DeviceAccessActivity:ComponentActivity(){
             if(DeviceMaintenanceService.active.value)stopService(Intent(this@DeviceAccessActivity,DeviceMaintenanceService::class.java))
             else runCatching{startForegroundService(Intent(this@DeviceAccessActivity,DeviceMaintenanceService::class.java).setAction("maintenance.start"))}.onFailure{status.text="Android did not start maintenance. Open Ally and try again."}
         }};if(watch)box.addView(maintenance)
-        box.addView(Button(this).apply{text="Stop access preparation";setOnClickListener{DeviceAccess.stop();if(watch)stopService(Intent(this@DeviceAccessActivity,DeviceMaintenanceService::class.java));render()}})
+        val stop={DeviceAccess.stop();if(watch)stopService(Intent(this@DeviceAccessActivity,DeviceMaintenanceService::class.java));render()}
+        box.addView(if(watch)Button(this).apply{text="Stop access preparation";setOnClickListener{stop()}} else PageKit.button(this,"Stop access preparation"){stop()})
         box.addView(label("Accessibility phone control works through Ally on any network. Scrcpy and installation require authorized ADB. QR needs reachable local Wi-Fi; scan in the phone's Wireless debugging QR scanner."))
         box.addView(label("Maintenance keeps this Ally screen dim and awake while visible, and requests CPU/Wi-Fi temporarily. It cannot keep the system Settings screen awake or force Android debugging to stay on."))
         lifecycleScope.launch{while(isActive){render();delay(1000)}}

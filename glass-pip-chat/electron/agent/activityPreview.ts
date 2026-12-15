@@ -1,5 +1,7 @@
+import type { AgentProvider } from './types.js';
+
 /** Only public assistant prose from the current turn; never reasoning/tool data. */
-export function activityPreview(records: any[], provider: 'codex' | 'claude'): string {
+export function activityPreview(records: any[], provider: AgentProvider): string {
   let text = '';
   for (const record of records) {
     const p = record?.payload;

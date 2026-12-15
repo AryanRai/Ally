@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CodexPaginatedHistory } from './codexPaginatedHistory';
-vi.mock('./thumbs.js', () => ({ thumbnails: (images?: string[]) => images }));
+vi.mock('./thumbs.js', async () => { const { localImageDataUrl } = await vi.importActual<typeof import('./imageFile.js')>('./imageFile.js'); return { thumbnails: (images?: string[]) => images, localImageThumbnail: localImageDataUrl }; });
 const roots: string[] = [];
 afterEach(async () => { for (const dir of roots.splice(0)) await fs.rm(dir, { recursive: true, force: true }); });
 const id = 'exact-thread';

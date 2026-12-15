@@ -93,3 +93,25 @@ Tradeoff: caching one view retains its DOM/state in collapsed mode. After explic
 Validation:28 focused tests pass;18 affected cases rerun after final frame scheduling change pass. They cover unopened/transcript laziness, retained unsent edits/current handlers, full exit fade, effect cleanup/reconnection, rapid direction changes, key-based cache eviction, independent manual sizes and source header buttons accepting reversal. Updated isolated integration TypeScript and production Vite pass; its Electron build also passed (no main/preload source changed in this transition batch). Existing large-chunk warning remains. Separate **full production GlassChatPiP** offscreen/no-preload smoke uses only80 synthetic local messages and a private draft, blocks network and denies media permissions; it verifies all messages, same message nodes, exact composer draft, hidden transcript and no console errors. Those timings include fixture settling waits and are behavior checks, not controlled A/B evidence.
 
 Candidate: `.local/builds/performance-transitions-20261026/glass-pip-chat`; it is a compile/behavior integration snapshot and must not replace Claude's newer native/startup/greeting feature build wholesale. Use the source modules + narrow layout diff in a fresh coordinated build. Existing live/frozen artifacts and launch manifest were not changed by this batch. No real model, microphone, screen capture, user navigation, Git publication or forced restart was used. The remaining integration dependency is recorded in agent-collaboration.md.
+
+
+## Desktop slowness pass - 12 December 2026 (Claude side session, uncommitted)
+
+Measured on the live app (instrumented restarts, same machine, window visible and idle; CPU is % of one core, summed per Electron process):
+
+| | Before | After |
+|---|---|---|
+| Spawn to first contentful paint | 21.4 s (navigation began 18.8 s after spawn) | 6.8 s (navigation at 4.8 s) |
+| Idle CPU total | 307-368% | 66% |
+| Main / renderer / GPU | 49-108% / 52-108% / 159-178% | 28% / 21% / 16% |
+| Renderer frame rate | 21 fps (GPU-bound) | 143 fps (144 Hz display), worst frame 13.9 ms |
+| Main private memory | 1.3-1.7 GB | 0.6 GB after settling |
+
+Causes and fixes:
+- Thumbnail cache thrash (`electron/agent/thumbs.ts`): 32 entries keyed by the full source, so every history rebuild re-decoded every image synchronously (about half of main samples). Now keyed by SHA-1 digest, holds only results (64M UTF-16 units / 1024 entries; strings are shared with cached snapshots), recognizes its own output, and `localImageThumbnail` caches local Codex images by path, size and mtime (used by `codexHistory.ts#userImages`).
+- Watch queue (`electron/watch/conversations.ts#get`): a key aliased to a linked chat reloaded the full history every 1.5 s. Aliases are now remembered.
+- Device history polls (`conversations.ts#history`): every phone/watch poll rebuilt the whole chat and synchronously rewrote the 94 MB `watch-chats.json`. Now skipped while the native revision is unchanged; rebuilt history saves are coalesced (3 s). `watch/media.ts#markdown` no longer rereads and rehashes unchanged linked files.
+- Claude session list (`electron/agent/sessions.ts`): any Claude write re-read every 25-168 MB transcript synchronously. Summaries now fold only appended bytes, with `listClaudeSessionsAsync` used by the async list; `loadAgentSessionAsync` reuses snapshots for an unchanged file revision.
+- Renderer (`src/components/glow/orbs/AgentAvatar.tsx`): the 36-cell shadowBlur canvas ran at display rate in two places. It is capped at ~30 fps (its fastest oscillation has a 1.6 s period, so visually identical) and pauses offscreen, in addition to hidden/tutor.
+
+Follow-ups not done: incremental loads for actively written huge Claude transcripts (a live chat still re-parses its whole file when it changes); `warmActivityTitle` in `watch/bridge.ts` loads full histories for titles; the robot avatar web component (third-party `agent-robot-avatar`) animates at display rate while awake.

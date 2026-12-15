@@ -1,5 +1,8 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
+/* The markdown renderer ships its own utility classes; let Tailwind see them. */
+@source "../../node_modules/streamdown/dist";
+@source "../../node_modules/@streamdown/code/dist";
 
 /* Equations keep their natural structure without widening the glass pill. */
 .katex-display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding: .2em 0; }
@@ -738,3 +741,81 @@
   box-sizing: border-box;
 }
 
+/* ---------------------------------------------------------------------------
+   Chat typography: conventional reading text, like standard AI chat apps.
+   Applied to assistant replies (.chat-prose) and the user bubble.
+   --------------------------------------------------------------------------- */
+.chat-prose {
+  font-size: 14px;
+  line-height: 1.7;
+  font-weight: 400;
+  color: oklch(0.97 0 0 / 0.92);
+  overflow-wrap: anywhere;
+}
+.chat-prose > * + * { margin-top: 0.75em; }
+.chat-prose p { margin: 0.75em 0; }
+.chat-prose strong { font-weight: 600; color: oklch(1 0 0); }
+.chat-prose :is(h1, h2, h3, h4)[data-streamdown], .chat-prose :is(h1, h2, h3, h4) {
+  margin: 1.3em 0 0.45em; font-weight: 600; line-height: 1.35; color: oklch(1 0 0); letter-spacing: -0.005em;
+}
+.chat-prose h1 { font-size: 1.3em; }
+.chat-prose h2 { font-size: 1.16em; }
+.chat-prose h3 { font-size: 1.04em; }
+.chat-prose h4 { font-size: 1em; }
+.chat-prose :is(ul, ol)[data-streamdown], .chat-prose :is(ul, ol) { list-style-position: outside; padding-left: 1.45em; margin: 0.6em 0; }
+.chat-prose ul { list-style-type: disc; }
+.chat-prose ol { list-style-type: decimal; }
+.chat-prose li[data-streamdown], .chat-prose li { padding: 0; margin: 0.28em 0; padding-left: 0.15em; }
+.chat-prose li::marker { color: oklch(1 0 0 / 0.5); }
+.chat-prose li > :is(ul, ol) { margin: 0.25em 0; }
+.chat-prose [data-streamdown='inline-code'] {
+  font-family: var(--font-mono); font-size: 0.86em; padding: 0.12em 0.38em; border-radius: 6px;
+  background: oklch(1 0 0 / 0.09); color: oklch(0.97 0 0);
+}
+.chat-prose [data-streamdown='link'], .chat-prose a {
+  color: oklch(0.8 0.1 235); font-weight: 500; text-decoration: underline; text-decoration-color: oklch(0.8 0.1 235 / 0.4); text-underline-offset: 3px;
+}
+.chat-prose [data-streamdown='link']:hover, .chat-prose a:hover { text-decoration-color: currentColor; }
+.chat-prose [data-streamdown='blockquote'] {
+  margin: 0.9em 0; padding: 0.1em 0 0.1em 1em; border-left: 3px solid oklch(1 0 0 / 0.18); color: oklch(1 0 0 / 0.7); font-style: normal;
+}
+.chat-prose hr { border: 0; border-top: 1px solid oklch(1 0 0 / 0.1); margin: 1.5em 0; }
+/* One code block: header (language, actions) over the code, no nested frames */
+.chat-prose [data-streamdown='code-block'] {
+  margin: 1em 0; padding: 0; gap: 0; border-radius: 12px; overflow: hidden;
+  border: 1px solid oklch(1 0 0 / 0.1); background: oklch(0.13 0 0 / 0.9);
+}
+.chat-prose [data-streamdown='code-block-header'] {
+  height: 34px; padding: 0 6px 0 14px; font-family: var(--font-sans); font-size: 12px; color: oklch(1 0 0 / 0.55);
+  background: oklch(1 0 0 / 0.04); border-bottom: 1px solid oklch(1 0 0 / 0.07);
+}
+.chat-prose [data-streamdown='code-block-actions'] { border: 0; background: transparent; padding: 0; backdrop-filter: none; }
+.chat-prose [data-streamdown='code-block-body'] {
+  border: 0; border-radius: 0; background: transparent; padding: 12px 14px; font-size: 12.5px; line-height: 1.6;
+}
+.chat-prose [data-streamdown='code-block-body'] pre, .chat-prose [data-streamdown='code-block-body'] code { background: transparent !important; font-family: var(--font-mono); }
+/* Tables: a quiet bordered grid that scrolls sideways when wide */
+.chat-prose [data-streamdown='table-wrapper'] {
+  margin: 1em 0; padding: 0; gap: 0; border-radius: 10px; border: 1px solid oklch(1 0 0 / 0.1); background: transparent; overflow: hidden;
+}
+.chat-prose [data-streamdown='table-wrapper'] > div:first-child:not(:only-child) { position: absolute; right: 6px; top: 4px; opacity: 0; transition: opacity .15s; z-index: 1; }
+.chat-prose [data-streamdown='table-wrapper'] { position: relative; }
+.chat-prose [data-streamdown='table-wrapper']:hover > div:first-child:not(:only-child) { opacity: 1; }
+.chat-prose [data-streamdown='table-wrapper'] > div:last-child { overflow-x: auto; border: 0; border-radius: 0; }
+.chat-prose [data-streamdown='table'] { border-collapse: collapse; font-size: 13px; }
+.chat-prose [data-streamdown='table-header'] { background: oklch(1 0 0 / 0.05); }
+.chat-prose [data-streamdown='table-header-cell'] { padding: 8px 12px; font-weight: 600; font-size: 13px; color: oklch(1 0 0 / 0.9); }
+.chat-prose [data-streamdown='table-cell'] { padding: 8px 12px; font-size: 13px; vertical-align: top; }
+.chat-prose [data-streamdown='table-row'] + [data-streamdown='table-row'], .chat-prose [data-streamdown='table-body'] > tr { border-top: 1px solid oklch(1 0 0 / 0.07); }
+.chat-prose img { border-radius: 12px; }
+.chat-prose .katex-display { margin: 0.9em 0; overflow-x: auto; overflow-y: hidden; }
+
+/* Liquid glass theme (Settings › Look › Theme): the window is Acrylic, so thin the page tint and let it show. */
+:root[data-glass='on'] {
+  --background: oklch(0 0 0 / 0.22);
+  --card: oklch(0 0 0 / 0.2);
+  --sidebar: oklch(0 0 0 / 0.16);
+  --popover: oklch(0.14 0 0 / 0.78);
+  --secondary: oklch(1 0 0 / 0.08);
+  --muted: oklch(1 0 0 / 0.07);
+}

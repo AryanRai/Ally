@@ -241,3 +241,121 @@ export class CodexStreamParser implements StreamParser {
     return out;
   }
 }
+
+/**
+ * Shared NDJSON stream parser for `agy -p --output-format stream-json`
+ * and `grok -p --output-format streaming-json`.
+ */
+export class ExternalCliStreamParser implements StreamParser {
+  sessionId?: string;
+  private streamedText = false;
+  private toolCounter = 0;
+
+  constructor(initialSessionId?: string) {
+    this.sessionId = initialSessionId;
+  }
+
+  handle(e: any): AgentEvent[] {
+    const out: AgentEvent[] = [];
+    if (!e || typeof e !== 'object') return out;
+
+    const sid = e.session_id ?? e.sessionId ?? e.conversation_id ?? e.conversationId;
+    if (typeof sid === 'string' && sid && sid !== this.sessionId && !(e.type === 'result' && e.is_error)) {
+      this.sessionId = sid;
+      out.push({ kind: 'session', sessionId: sid });
+    }
+
+    const type = String(e.type ?? '');
+    if (type === 'stream_event' && e.event?.type === 'content_block_delta') {
+      const delta = e.event.delta;
+      if (delta?.type === 'text_delta' && delta.text) {
+        this.streamedText = true;
+        out.push({ kind: 'text', text: String(delta.text) });
+      } else if (delta?.type === 'thinking_delta' && delta.thinking) {
+        out.push({ kind: 'thinking', text: String(delta.thinking) });
+      }
+      return out;
+    }
+
+    if (type === 'text_delta' || type === 'content_delta' || type === 'delta') {
+      const text = e.delta?.text ?? e.text ?? e.content;
+      if (typeof text === 'string' && text) {
+        this.streamedText = true;
+        out.push({ kind: 'text', text });
+      }
+      return out;
+    }
+
+    if (type === 'thinking' || type === 'thinking_delta' || type === 'reasoning') {
+      const thought = e.delta?.thinking ?? e.thinking ?? e.text ?? e.content;
+      if (typeof thought === 'string' && thought) out.push({ kind: 'thinking', text: thought });
+      return out;
+    }
+
+    if (type === 'tool_use' || type === 'tool_call' || type === 'tool_start') {
+      const id = String(e.id ?? e.call_id ?? `ext-tool-${++this.toolCounter}`);
+      out.push({ kind: 'tool_start', id, name: String(e.name ?? e.tool ?? 'tool'), input: e.input ?? e.args ?? e.arguments ?? {} });
+      return out;
+    }
+
+    if (type === 'tool_result' || type === 'tool_end') {
+      const id = String(e.tool_use_id ?? e.call_id ?? e.id ?? `ext-tool-${this.toolCounter}`);
+      const content = e.output ?? e.content ?? e.result;
+      const images = extractImages(content);
+      out.push({
+        kind: 'tool_end',
+        id,
+        output: stringifyToolOutput(content),
+        isError: e.is_error === true || e.isError === true || e.error != null,
+        ...(images.length ? { images } : {}),
+      });
+      return out;
+    }
+
+    if (type === 'assistant' || type === 'assistant_message' || type === 'message') {
+      const content = e.message?.content ?? e.content ?? e.text;
+      if (typeof content === 'string' && content.trim() && !this.streamedText) {
+        out.push({ kind: 'text', text: content });
+      } else if (Array.isArray(content)) {
+        for (const block of content) {
+          if (!block || typeof block !== 'object') continue;
+          if ((block.type === 'text' || block.type === 'output_text') && block.text && !this.streamedText) {
+            out.push({ kind: 'text', text: String(block.text) });
+          } else if ((block.type === 'thinking' || block.type === 'reasoning') && (block.thinking || block.text)) {
+            out.push({ kind: 'thinking', text: String(block.thinking ?? block.text) });
+          } else if (block.type === 'tool_use' || block.type === 'tool_call') {
+            const id = String(block.id ?? block.call_id ?? `ext-tool-${++this.toolCounter}`);
+            out.push({ kind: 'tool_start', id, name: String(block.name ?? 'tool'), input: block.input ?? block.args ?? {} });
+          }
+        }
+      }
+      return out;
+    }
+
+    if (type === 'error') {
+      const msg = typeof e.error === 'string' ? e.error : e.error?.message ?? e.message ?? 'CLI error';
+      out.push({ kind: 'done', sessionId: this.sessionId, isError: true, error: String(msg) });
+      return out;
+    }
+
+    if (type === 'result' || type === 'done' || type === 'turn.completed') {
+      if (typeof e.result === 'string' && e.result.trim() && !this.streamedText && !e.is_error) {
+        out.push({ kind: 'text', text: e.result });
+      }
+      out.push({
+        kind: 'done',
+        sessionId: this.sessionId,
+        isError: e.is_error === true || e.isError === true,
+        error: e.is_error || e.isError ? String(e.error ?? e.result ?? 'Agent error') : undefined,
+        usage: e.usage && {
+          inputTokens: e.usage.input_tokens ?? e.usage.inputTokens,
+          outputTokens: e.usage.output_tokens ?? e.usage.outputTokens,
+          cachedTokens: e.usage.cache_read_input_tokens ?? e.usage.cached_input_tokens ?? e.usage.cachedTokens,
+        },
+      });
+      return out;
+    }
+
+    return out;
+  }
+}

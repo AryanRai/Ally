@@ -43,14 +43,9 @@ internal fun Text(text: String, modifier: Modifier = Modifier, color: Color = Co
 /** Inward light from Ally's Orbit palette; no offscreen blur or continuous idle animation. */
 @Composable
 internal fun PresenceGlow(active: Boolean, look: WatchLook) {
-    if (!active || look.glow == GlowLevel.OFF) return
-    Canvas(Modifier.fillMaxSize()) {
-        val radius = size.maxDimension * .52f
-        drawCircle(Brush.radialGradient(0f to Color.Transparent, .83f to Color.Transparent,
-            .95f to look.palette.colors[0].copy(alpha = .08f * look.glow.strength),
-            1f to look.palette.colors[1].copy(alpha = .23f * look.glow.strength),
-            center = center, radius = radius), radius)
-    }
+    // Same halo shader as the phone's screen edge and the desktop window glow, fit to the round bezel.
+    dev.ally.device.HaloGlow(active && look.glow != GlowLevel.OFF, look.colors, look.glowStyle, look.glow.strength * .8f,
+        Modifier.fillMaxSize(), round = true, reducedMotion = look.reducedMotion)
 }
 
 /** Static phone-style flow strokes; no new idle animation or ambient work. */
@@ -62,7 +57,7 @@ internal fun FlowBackdrop(look: WatchLook) {
         for(x in 0..(size.width/step).toInt()) for(y in 0..(size.height/step).toInt()) {
             val px=x*step;val py=y*step
             val angle=kotlin.math.atan2(py-size.height*.42f,px-size.width*.55f)+.8f
-            drawLine(look.palette.colors[1].copy(alpha=.055f),androidx.compose.ui.geometry.Offset(px,py),androidx.compose.ui.geometry.Offset(px+kotlin.math.cos(angle)*7.dp.toPx(),py+kotlin.math.sin(angle)*7.dp.toPx()),1.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(look.colors[1].copy(alpha=.055f),androidx.compose.ui.geometry.Offset(px,py),androidx.compose.ui.geometry.Offset(px+kotlin.math.cos(angle)*7.dp.toPx(),py+kotlin.math.sin(angle)*7.dp.toPx()),1.dp.toPx(),androidx.compose.ui.graphics.StrokeCap.Round)
         }
     }
 }

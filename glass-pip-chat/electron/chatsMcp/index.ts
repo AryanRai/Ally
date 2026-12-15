@@ -15,12 +15,14 @@ import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { childEnv, launcherFor, resolveAgentBinary } from '../agent/binaries.js';
+import { CHAT_KEY_RE } from '../agent/providers.js';
 import { listCodexChats, loadCodexChat } from '../agent/codexHistory.js';
 import { startForwardedRun } from './forwardRun.js';
-import { listAgentSessions, loadAgentSessionAsync } from '../agent/sessions.js';
+import { listAgentSessionsAsync, loadAgentSessionAsync } from '../agent/sessions.js';
 import type { AgentConfig, AgentProvider } from '../agent/types.js';
 import { assertToolSchema, handleRpc, type CallContext, type ToolDef, type ToolResult } from './protocol.js';
 import { ChatIndex, type SearchHit } from './search.js';
@@ -38,7 +40,7 @@ export function chatServerPort(port: unknown): number {
 }
 const MAX_BODY = 1024 * 1024;
 
-interface Persisted { token: string; port: number }
+interface Persisted { token: string; port: number; cloudEnabled?: boolean }
 interface OpenRequest { provider: AgentProvider; sessionId: string; title: string; cwd?: string }
 
 let state: { token: string; port: number; listening: boolean } | null = null;
@@ -93,7 +95,7 @@ const load = async (provider: AgentProvider, id: string) => {
 };
 
 const index = new ChatIndex({
-  list: async (provider, limit) => (provider === 'codex' ? listCodexChats(limit) : listAgentSessions(provider, limit)),
+  list: async (provider, limit) => (provider === 'codex' ? listCodexChats(limit) : listAgentSessionsAsync(provider, limit)),
   load,
 });
 
@@ -122,7 +124,7 @@ async function send(target: { provider: AgentProvider; id: string; cwd?: string;
   forwarding.add(key);
   return forwardDelivery(emit => startForwardedRun({ provider: target.provider, prompt, title: target.title, cwd: target.cwd || cfg.defaultCwd,
     sessionId: target.id, permission: cfg.permission, codexDesktop: cfg.codexDesktop === true },
-    (_runId, event) => emit(event), target.provider === 'claude' ? cfg.claudePath : cfg.codexPath),
+    (_runId, event) => emit(event), target.provider === 'claude' ? cfg.claudePath : target.provider === 'codex' ? cfg.codexPath : undefined),
     opts.wait, opts.timeoutMs, () => forwarding.delete(key));
 }
 
@@ -144,9 +146,13 @@ async function wake(chat: string, prompt: string): Promise<void> {
   if ((await listRunningSessions()).some(s => s.provider === provider && s.id === id)) { messageQueue.enqueue(chat, { id: randomUUID(), text: prompt, permission: cfg.permission }); return; }
   const target = index.get(provider, id);
   await startForwardedRun({ provider, prompt, title: target?.title ?? 'Follow-up', cwd: target?.cwd || cfg.defaultCwd, sessionId: id, permission: cfg.permission, codexDesktop: cfg.codexDesktop === true },
-    () => {}, provider === 'claude' ? cfg.claudePath : cfg.codexPath);
+    () => {}, provider === 'claude' ? cfg.claudePath : provider === 'codex' ? cfg.codexPath : undefined);
 }
 let followups: Followups | undefined;
+
+/** The same chat, usage and device tools the agents get, for Ally's own voice Chief of Staff. */
+export const allyToolDefs = () => tools();
+export const allyAgentConfig = () => agentConfig();
 
 const tools = () => [...chatTools({ index, load, send, open, running: listRunningSessions }), usageTool(() => readProviderUsage(agentConfig().codexPath)), ...(followups ? [followupTool(followups)] : []), ...deviceTools.values()];
 
@@ -169,6 +175,25 @@ function persisted(): Persisted {
   return fresh;
 }
 
+export function cloudConnectorStatus(): { enabled: boolean; url?: string; available: boolean } {
+  const enabled = persisted().cloudEnabled === true;
+  let hostname = '';
+  try {
+    const bridge = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'watch-bridge.json'), 'utf8'));
+    if (bridge.enabled && bridge.cloudTunnel?.enabled) hostname = bridge.cloudTunnel.hostname ?? '';
+  } catch { /* Cloud connection has not been configured. */ }
+  const available = /^[a-z0-9.-]+$/i.test(hostname) && !!serverUrl();
+  return { enabled, available, url: enabled && available ? `https://${hostname}${new URL(serverUrl()).pathname}` : undefined };
+}
+
+function setCloudConnectorEnabled(enabled: boolean): ReturnType<typeof cloudConnectorStatus> {
+  if (typeof enabled !== 'boolean') throw Error('Invalid connector setting');
+  if (enabled && !cloudConnectorStatus().available) throw Error('Configure Ally’s cloud connection first.');
+  const file = path.join(app.getPath('userData'), 'ally-chats-mcp.json');
+  fs.writeFileSync(file, JSON.stringify({ ...persisted(), cloudEnabled: enabled }, null, 2), { mode: 0o600 });
+  return cloudConnectorStatus();
+}
+
 function savePort(port: number): void {
   const file = path.join(app.getPath('userData'), 'ally-chats-mcp.json');
   const p = persisted();
@@ -186,7 +211,7 @@ export function authorize(req: { method?: string; url?: string; headers: Record<
   const m = /^\/mcp\/([a-f0-9]+)\/?$/.exec(url.pathname);
   if (!m || !sameToken(m[1], token)) return { ok: false, status: 404 };
   const caller = url.searchParams.get('caller') ?? undefined;
-  return { ok: true, caller: caller && /^(claude|codex):[\w.-]{1,200}$/.test(caller) ? caller : undefined };
+  return { ok: true, caller: caller && CHAT_KEY_RE.test(caller) ? caller : undefined };
 }
 
 function listen(server: http.Server, port: number): Promise<number> {
@@ -233,6 +258,7 @@ async function startServer(): Promise<void> {
       state = { token: saved.token, port, listening: true };
       setEndpoint({ token: saved.token, port });
       savePort(port);
+      refreshAntigravityMcpUrl(serverUrl());
       app.on('will-quit', () => server.close());
       // Warm the index so the first search is quick, but only after startup has
       // settled: a full warm loads the transcript of every stale chat, which
@@ -261,7 +287,73 @@ async function run(bin: string, args: string[]): Promise<{ ok: boolean; out: str
   }
 }
 
-export interface AppRegistration { claude: boolean | null; codex: boolean | null }
+export interface AppRegistration { claude: boolean | null; codex: boolean | null; antigravity: boolean | null }
+
+/** Antigravity global MCP config files that exist (or whose parent dir exists) on this machine. */
+export function antigravityMcpConfigPaths(home = os.homedir()): string[] {
+  const candidates = [
+    path.join(home, '.gemini', 'config', 'mcp_config.json'),
+    path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
+  ];
+  return candidates.filter(p => fs.existsSync(p) || fs.existsSync(path.dirname(p)));
+}
+
+function readJsonFile(file: string): Record<string, any> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+export function isAntigravityMcpRegistered(url: string, home = os.homedir()): boolean | null {
+  const paths = antigravityMcpConfigPaths(home);
+  if (!paths.length) return null;
+  if (!url) return false;
+  return paths.some(file => {
+    const cfg = readJsonFile(file);
+    const entry = cfg.mcpServers?.[SERVER_NAME];
+    return entry?.url === url || entry?.serverUrl === url;
+  });
+}
+
+export function registerAntigravityMcp(url: string, home = os.homedir()): string {
+  const paths = antigravityMcpConfigPaths(home);
+  if (!paths.length) return 'Antigravity not found';
+  for (const file of paths) {
+    const cfg = readJsonFile(file);
+    const servers = cfg.mcpServers && typeof cfg.mcpServers === 'object' ? { ...cfg.mcpServers } : {};
+    servers[SERVER_NAME] = { url };
+    fs.writeFileSync(file, JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + '\n', 'utf8');
+  }
+  return 'added';
+}
+
+export function unregisterAntigravityMcp(home = os.homedir()): void {
+  for (const file of antigravityMcpConfigPaths(home)) {
+    if (!fs.existsSync(file)) continue;
+    const cfg = readJsonFile(file);
+    if (!cfg.mcpServers || !(SERVER_NAME in cfg.mcpServers)) continue;
+    const servers = { ...cfg.mcpServers };
+    delete servers[SERVER_NAME];
+    fs.writeFileSync(file, JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + '\n', 'utf8');
+  }
+}
+
+/** If ally_chats is already registered in Antigravity, keep its URL in sync with the active port/token. */
+export function refreshAntigravityMcpUrl(url: string, home = os.homedir()): void {
+  if (!url) return;
+  for (const file of antigravityMcpConfigPaths(home)) {
+    if (!fs.existsSync(file)) continue;
+    const cfg = readJsonFile(file);
+    const entry = cfg.mcpServers?.[SERVER_NAME];
+    if (!entry || entry.url === url) continue;
+    const servers = { ...cfg.mcpServers, [SERVER_NAME]: { ...entry, url } };
+    delete servers[SERVER_NAME].serverUrl;
+    fs.writeFileSync(file, JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + '\n', 'utf8');
+  }
+}
 
 async function registrationStatus(): Promise<AppRegistration> {
   const cfg = agentConfig();
@@ -275,15 +367,16 @@ async function registrationStatus(): Promise<AppRegistration> {
   return {
     claude: await check(claude, ['mcp', 'get', SERVER_NAME]),
     codex: await check(codex, ['mcp', 'get', SERVER_NAME]),
+    antigravity: isAntigravityMcpRegistered(url),
   };
 }
 
-async function registerInApps(): Promise<{ claude: string; codex: string }> {
+async function registerInApps(): Promise<{ claude: string; codex: string; antigravity: string }> {
   const cfg = agentConfig();
   const url = serverUrl();
   if (!url) throw new Error('The ally-chats server is not running');
   const [claude, codex] = await Promise.all([resolveAgentBinary('claude', cfg.claudePath), resolveAgentBinary('codex', cfg.codexPath)]);
-  const result = { claude: 'Claude Code not found', codex: 'Codex not found' };
+  const result = { claude: 'Claude Code not found', codex: 'Codex not found', antigravity: 'Antigravity not found' };
   if (claude) {
     await run(claude, ['mcp', 'remove', '--scope', 'user', SERVER_NAME]);
     const r = await run(claude, ['mcp', 'add', '--scope', 'user', '--transport', 'http', SERVER_NAME, url]);
@@ -294,6 +387,11 @@ async function registerInApps(): Promise<{ claude: string; codex: string }> {
     const r = await run(codex, ['mcp', 'add', SERVER_NAME, '--url', url]);
     result.codex = r.ok ? 'added' : r.out.trim().slice(0, 300);
   }
+  try {
+    result.antigravity = registerAntigravityMcp(url);
+  } catch (e: any) {
+    result.antigravity = String(e?.message ?? e).slice(0, 300);
+  }
   return result;
 }
 
@@ -302,6 +400,7 @@ async function unregisterFromApps(): Promise<void> {
   const [claude, codex] = await Promise.all([resolveAgentBinary('claude', cfg.claudePath), resolveAgentBinary('codex', cfg.codexPath)]);
   if (claude) await run(claude, ['mcp', 'remove', '--scope', 'user', SERVER_NAME]);
   if (codex) await run(codex, ['mcp', 'remove', SERVER_NAME]);
+  unregisterAntigravityMcp();
 }
 
 export function registerChatsMcp(getWindow: () => BrowserWindow | null): void {
@@ -317,6 +416,8 @@ export function registerChatsMcp(getWindow: () => BrowserWindow | null): void {
     tools: tools().map(t => t.name),
     indexed: index.size,
   }));
+  ipcMain.handle('chatsMcp:cloudStatus', () => cloudConnectorStatus());
+  ipcMain.handle('chatsMcp:setCloudEnabled', (_e, enabled: boolean) => setCloudConnectorEnabled(enabled));
   ipcMain.handle('chatsMcp:search', (_e, query: unknown) => searchChats(query));
   ipcMain.handle('chatsMcp:appStatus', () => registrationStatus());
   ipcMain.handle('chatsMcp:addToApps', () => registerInApps());

@@ -23,7 +23,7 @@ const versions: Record<string, number> = {
 const MAX_FRAME = 32 * 1024 * 1024;
 
 export class CodexDesktopUnavailableError extends Error {
-  constructor() { super('Codex desktop is not running'); }
+  constructor() { super('The Codex desktop connection is unavailable'); }
 }
 
 export class CodexChatUnownedError extends Error {

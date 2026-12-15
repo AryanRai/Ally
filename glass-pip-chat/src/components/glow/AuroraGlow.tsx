@@ -60,7 +60,14 @@ void main() {
 
 const FADE_IN_MS = 500;
 const FADE_OUT_MS = 520;
-const SETTINGS = { speed: 0.22, intensity: 0.85, wave: [6, -6] as const, skyTop: '#020308', skyBottom: '#0D1B2A' };
+const SETTINGS = { speed: 0.22, intensity: 0.85, wave: [6, -6] as const };
+
+/** The aurora's dark sky, tinted from the selected palette (not a fixed navy) so the whole glow reads as that style. */
+export function auroraSky(colors: readonly string[]): { top: [number, number, number]; bottom: [number, number, number] } {
+  const [a, b] = [hexToUnitRgb(colors[0] ?? '#000000'), hexToUnitRgb(colors[1] ?? colors[0] ?? '#000000')];
+  const shade = (c: [number, number, number], k: number) => c.map(v => v * k) as [number, number, number];
+  return { top: shade(a, 0.03), bottom: shade(b, 0.16) };
+}
 
 interface AuroraGlowProps {
   active: boolean;
@@ -94,8 +101,9 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
     gl.uniform3f(uniform('uColor1'), ...c1);
     gl.uniform3f(uniform('uColor2'), ...c2);
     gl.uniform3f(uniform('uColor3'), ...c3);
-    gl.uniform3f(uniform('uSkyTop'), ...hexToUnitRgb(SETTINGS.skyTop));
-    gl.uniform3f(uniform('uSkyBottom'), ...hexToUnitRgb(SETTINGS.skyBottom));
+    const sky = auroraSky(key.split(','));
+    gl.uniform3f(uniform('uSkyTop'), ...sky.top);
+    gl.uniform3f(uniform('uSkyBottom'), ...sky.bottom);
     gl.uniform1f(uniform('uSpeed'), SETTINGS.speed);
     gl.uniform2f(uniform('uWaveDirection'), SETTINGS.wave[0], SETTINGS.wave[1]);
 

@@ -17,10 +17,21 @@ export function watchAgentSessions(changed: (provider: AgentProvider) => void): 
     ['codex', '.codex/sessions', true],
     ['codex', '.codex/archived_sessions', true],
     ['codex', '.codex', false],
+    ['antigravity', '.gemini/antigravity/brain', true],
+    ['antigravity', '.gemini/antigravity/annotations', false],
+    ['antigravity', '.gemini/antigravity-ide/brain', true],
+    ['antigravity', '.gemini/antigravity-cli/brain', true],
+    ['grok', '.grok/agent-host-daemon/projects', true],
+    ['grok', '.grok/agent-host-daemon/sessions', true],
+    ['grok', '.grok/sessions', true],
   ] as const) {
     try {
       const watcher = fs.watch(path.join(os.homedir(), folder), { recursive }, (_, name) => {
-        if (!name || String(name).endsWith('.jsonl') || (provider === 'codex' && /\.sqlite(?:-wal)?$/.test(String(name)))) notify(provider);
+        const s = name ? String(name) : '';
+        if (!s || s.endsWith('.jsonl')
+          || (provider === 'codex' && /\.sqlite(?:-wal)?$/.test(s))
+          || (provider === 'antigravity' && s.endsWith('.pbtxt'))
+          || (provider === 'grok' && /(?:meta|summary|active_sessions)\.json$/.test(s))) notify(provider);
       });
       watcher.on('error', () => watcher.close());
       watchers.push(watcher);

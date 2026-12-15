@@ -1,10 +1,13 @@
 import { useState } from 'react';
+import { ChatImages } from './ChatImages';
 import { Check, ChevronRight, Circle } from 'lucide-react';
 import { Terminal } from '@/components/ai-elements/terminal';
 import { Shimmer } from '@/components/ai-elements/shimmer';
 import { cn } from '@/lib/utils';
 import type { ToolExecution } from '@/types/chat';
 import { browserActivity } from '../../../electron/agent/browserActivity';
+import ToolVisual from './ToolVisual';
+import { snapshotSteps } from '@/lib/agentPlan';
 
 interface Described {
   /** Past tense once done ("Ran"), present while running ("Running") */
@@ -69,7 +72,10 @@ export function describeTool(tool: ToolExecution): Described {
     return { done: 'Fetched', running: 'Fetching', target: host, mono: true };
   }
   if (lower === 'task' || lower === 'agent') return { done: 'Ran agent', running: 'Running agent', target: str(p.description) };
-  if (lower === 'todowrite' || lower === 'todo_list' || lower === 'update_plan') return { done: 'Updated plan', running: 'Updating plan' };
+  if (lower === 'todowrite' || lower === 'todo_list' || lower === 'update_plan' || lower === 'update_steps') return { done: 'Updated plan', running: 'Updating plan' };
+  if (lower === 'taskcreate') return { done: 'Added task', running: 'Adding task', target: str(p.subject) };
+  if (lower === 'taskupdate') return { done: 'Updated task', running: 'Updating task', target: [str(p.subject), str(p.status)?.replace('_', ' ')].filter(Boolean).join(' · ') || undefined };
+  if (lower === 'update_focus') return { done: 'Focus', running: 'Focus', target: str(p.focus)?.replace(/^"|"$/g, '') };
   // MCP tools: "mcp__server__tool" (Claude) or "server.tool" (Codex)
   const mcp = name.match(/^mcp__(.+?)__(.+)$/) ?? name.match(/^([^.]+)\.(.+)$/);
   if (mcp) return { done: 'Called', running: 'Calling', target: `${mcp[1]} · ${mcp[2]}`, mono: true };
@@ -159,31 +165,13 @@ function DiffView({ lines }: { lines: DiffLine[] }) {
 }
 
 // ---------------------------------------------------------------------------
-// Plans (Claude TodoWrite / Codex todo_list)
+// Plans (Claude TodoWrite / Codex todo_list / Antigravity update_steps)
 // ---------------------------------------------------------------------------
 
 type Todo = { text: string; state: 'done' | 'active' | 'pending' };
 
 function todosOf(tool: ToolExecution): Todo[] | null {
-  const p = tool.parameters ?? {};
-  if (Array.isArray(p.todos)) {
-    return (p.todos as { content?: string; activeForm?: string; status?: string }[]).map(t => ({
-      text: (t.status === 'in_progress' ? t.activeForm : t.content) ?? t.content ?? '',
-      state: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending',
-    }));
-  }
-  if (Array.isArray(p.items)) {
-    const items = p.items as { text?: string; completed?: boolean }[];
-    const firstOpen = items.findIndex(t => !t.completed);
-    return items.map((t, i) => ({ text: t.text ?? '', state: t.completed ? 'done' : i === firstOpen ? 'active' : 'pending' }));
-  }
-  if (Array.isArray(p.plan)) {
-    return (p.plan as { step?: string; status?: string }[]).map(t => ({
-      text: t.step ?? '',
-      state: t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'active' : 'pending',
-    }));
-  }
-  return null;
+  return snapshotSteps(tool)?.filter(step => step.text).map(step => ({ text: step.text, state: step.state })) ?? null;
 }
 
 function TodoList({ todos }: { todos: Todo[] }) {
@@ -217,33 +205,7 @@ function TodoList({ todos }: { todos: Todo[] }) {
 
 /** Thumbnails; click one to see it full width, click again to shrink. */
 export function ImageStrip({ images, className }: { images: string[]; className?: string }) {
-  const [expanded, setExpanded] = useState(false);
-  const [zoomed, setZoomed] = useState<number | null>(null);
-  if (!images.length) return null;
-  if (!expanded) return <button type="button" className="my-2 block text-xs text-muted-foreground" onClick={() => setExpanded(true)}>› Images · {images.length}</button>;
-  if (zoomed !== null && images[zoomed]) {
-    return (
-      <img
-        src={images[zoomed]}
-        alt=""
-        onClick={() => setZoomed(null)}
-        className={cn('max-h-[60vh] max-w-full cursor-zoom-out rounded-md border border-border object-contain', className)}
-      />
-    );
-  }
-  return (
-    <div className={cn('my-2 flex flex-wrap gap-1.5', className)}><button type="button" className="w-full text-left text-xs text-muted-foreground" onClick={() => { setExpanded(false); setZoomed(null); }}>⌄ Images · {images.length}</button>
-      {images.map((src, i) => (
-        <img
-          key={i}
-          src={src}
-          alt=""
-          onClick={() => setZoomed(i)}
-          className="h-20 max-w-48 cursor-zoom-in rounded-md border border-border object-cover transition-opacity hover:opacity-80"
-        />
-      ))}
-    </div>
-  );
+  return <ChatImages images={images} className={cn('my-2', className)} />;
 }
 
 // ---------------------------------------------------------------------------
@@ -306,6 +268,7 @@ export default function ToolCall({ tool }: { tool: ToolExecution }) {
       {/* Always visible, like the CLIs: the plan checklist and any images */}
       {todos && <TodoList todos={todos} />}
       {!!tool.images?.length && <ImageStrip images={tool.images} className="mb-1 ml-3.5 mt-1" />}
+      <ToolVisual tool={tool} resultText={output} />
 
       {open && (
         <div className="mb-1.5 ml-3.5 mt-1 space-y-2 border-l border-border pl-3">

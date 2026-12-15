@@ -62,6 +62,23 @@ export async function resolveAgentBinary(provider: AgentProvider, override?: str
     found = pickExecutable(await whichAll('claude'));
     const local = path.join(os.homedir(), '.local', 'bin', isWin ? 'claude.exe' : 'claude');
     if (!found && fs.existsSync(local)) found = local;
+  } else if (provider === 'antigravity') {
+    found = pickExecutable(await whichAll('agy'));
+    if (!found) {
+      const candidates = [
+        ...(isWin && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe')] : []),
+        path.join(os.homedir(), '.local', 'bin', isWin ? 'agy.exe' : 'agy'),
+        path.join(os.homedir(), '.gemini', 'antigravity', 'bin', isWin ? 'agy.exe' : 'agy'),
+        ...(isWin && process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'Programs', 'antigravity', 'resources', 'bin', 'agy.exe')] : []),
+      ];
+      found = candidates.find(p => fs.existsSync(p));
+    }
+  } else if (provider === 'grok') {
+    found = pickExecutable(await whichAll('grok'));
+    if (!found) {
+      const local = path.join(os.homedir(), '.grok', 'bin', isWin ? 'grok.exe' : 'grok');
+      if (fs.existsSync(local)) found = local;
+    }
   } else {
     found = pickExecutable(await whichAll('codex')) ?? (await findCodexInWindowsApps());
   }

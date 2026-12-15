@@ -19,6 +19,7 @@ import { studyPresentation, submitNativeStudy } from '../surface/coordinator.js'
 import { StudyInputs, studyKey } from './studyInputs.js';
 import { registerStudySession, registerStudyControl, StudyCues } from './studySession.js';
 import { safeWindowSend } from '../safeWindowSend.js';
+import { onSharedLook, sharedLook } from '../look/sharedLook.js';
 import { ManimJobs, type ManimJob } from '../manim/jobs.js';
 import { ManimMedia } from '../manim/media.js';
 import { registerManimTools } from '../manim/tools.js';
@@ -250,6 +251,24 @@ export function registerVisualTutorIpc(getMain: () => BrowserWindow | null): voi
       const rounded=bounds&&{x:Math.round(bounds.x),y:Math.round(bounds.y),width:Math.round(bounds.width),height:Math.round(bounds.height)};
       return text(JSON.stringify({boardId:board.id,stepId:step.id,beat:step.lesson,state,...(bounds?{videoBoundsDIP:bounds,videoBoundsPixels:process.platform==='win32'?screen.dipToScreenRect(null,rounded!):bounds}:{}),beats:board.steps.filter(s=>s.lesson).map(s=>({id:s.lesson!.id,stepId:s.id,cue:s.lesson!.cue,mode:s.lesson!.mode,started:s.lesson!.started}))}));
     }});
+  // Chat window: the clips of a study_manim job that is still on the board, so the chat that asked for
+  // the lesson can play it inline. Bytes go over IPC (blob playback), like the board's own player.
+  const fromChat = (event: IpcMainInvokeEvent) => {
+    const main = getMain();
+    if (!main || event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) throw new Error('Invalid chat surface');
+  };
+  ipcMain.handle('tutor:manim-clips', (event, jobId: unknown) => {
+    fromChat(event);
+    const board = model.get();
+    if (!board || typeof jobId !== 'string') return [];
+    return board.steps.filter(step => step.clip?.jobId === jobId).map(step => ({ id: step.id, title: step.title, state: step.clip!.state, ready: !!step.clip!.src, duration: step.clip!.duration }));
+  });
+  ipcMain.handle('tutor:manim-clip', async (event, jobId: unknown, stepId: unknown) => {
+    fromChat(event);
+    const board = model.get(), step = board?.steps.find(s => s.id === stepId && s.clip?.jobId === jobId);
+    if (!board || !step?.clip?.src) throw new Error('This lesson clip is no longer on the Study board');
+    return manimMedia.read(step.clip.src, board.id);
+  });
   ipcMain.handle('tutor:manim-cancel', async (event, id: string, jobId: string) => { fromOverlay(event); const board = manimOwner(id); manim.cancel(jobId,board.id,board.chatId); });
   ipcMain.handle('tutor:manim-load', async (event, id: string, src: unknown) => {
     fromOverlay(event);
@@ -351,7 +370,9 @@ export function registerVisualTutorIpc(getMain: () => BrowserWindow | null): voi
     revealOnDraw = true; overlay?.showInactive(); keepPillAbove(); publish();
   });
   ipcMain.handle('tutor:state', event => { fromMain(event); return presentation(); });
-  ipcMain.handle('tutor:overlay', event => { fromOverlay(event); return { board: presentation(), screenshot }; });
+  ipcMain.handle('tutor:overlay', event => { fromOverlay(event); return { board: presentation(), screenshot, accent: sharedLook()?.colors[0] ?? null }; });
+  // Study's accent, pen and cursor follow the cross-device palette.
+  onSharedLook(look => safeWindowSend(overlay, 'tutor:accent', look.colors[0]));
   ipcMain.handle('tutor:end', (event, id: string) => { fromMain(event); if (model.get()?.id === id) close(); });
   ipcMain.handle('tutor:action', (event, id: string, action: TutorAction) => {
     if (event.sender === getMain()?.webContents) fromMain(event); else fromOverlay(event);

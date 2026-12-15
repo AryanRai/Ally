@@ -74,7 +74,7 @@ data class ControlGrant(val id: String, val chatId: String, val title: String, v
     companion object {
         const val MAX_MINUTES = 60L
         private val idPattern = Regex("^[\\w-]{8,80}$")
-        private val chatPattern = Regex("^(codex|claude):[\\w-]{8,100}$")
+        private val chatPattern = dev.ally.device.ChatKey.pattern
 
         /** Rejects malformed or over-long grants instead of clamping them silently. */
         fun parse(id: String, chatId: String, title: String, expiresAt: Long, now: Long): ControlGrant? {
