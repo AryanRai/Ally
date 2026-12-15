@@ -1,60 +1,79 @@
 <div align="center">
 
-<img src="glass-pip-chat/assets/allay.png" alt="Ally" width="88" />
+<img src="glass-pip-chat/assets/allay.png" alt="Ally" width="80" />
 
 # Ally
 
-**Your agents. Your conversations. Within reach.**
+**Keep your coding agents in reach from your desktop, Android phone, or Wear OS watch.**
 
-A floating desktop companion for **Claude Code** and **Codex**, with voice, visual explanations, and connected Android phone and Wear OS apps.
+[Quick start](#quick-start) · [Screenshots](#one-conversation-across-your-devices) · [Shortcuts](#make-ally-your-own) · [Documentation](docs/README.md) · [Website](https://ally-taupe.vercel.app)
 
-[Website](https://ally-taupe.vercel.app) · [Get started](#quick-start) · [Explore the features](#one-conversation-across-your-devices) · [Documentation](docs/README.md) · [Development](#development)
-
-![Electron](https://img.shields.io/badge/Desktop-Electron-47848F?logo=electron&logoColor=white)
-![React](https://img.shields.io/badge/UI-React-149ECA?logo=react&logoColor=white)
-![TypeScript](https://img.shields.io/badge/Language-TypeScript-3178C6?logo=typescript&logoColor=white)
-![Android](https://img.shields.io/badge/Companions-Android_%26_Wear_OS-3DDC84?logo=android&logoColor=white)
-
-<img src="https://github.com/user-attachments/assets/f2e88fcf-58c6-447f-b384-19a7c1efbbb1" alt="Ally’s floating desktop interface" width="640" />
+<img src="docs/assets/screenshots/chat.png" alt="Expanded Ally window with Claude and Codex chats in the sidebar and a comparison of transit map markers in the active conversation" width="780" />
 
 </div>
 
----
+Open an existing **Claude Code** or **Codex** session, ask a question, and keep working while the reply arrives. Ally remembers the selected chat and its draft. You can queue a follow-up, steer a supported turn, or stop work from the conversation.
 
-Ally brings your existing coding agents into a small, always-on-top window. Keep it as a compact glass pill, expand the conversation when you need more room, or continue from your phone or watch. The agents retain their own tools, sessions, working folders, and permissions; Ally handles the interface around them.
-
-Drag the pill to the top edge to dock it into a **notch**, or press `Ctrl+Shift+C`. The notch currently runs on a private local adapter (the `ally-study` submodule, not public); Ally works fully as the floating pill without it, and we're rebuilding the notch as part of Ally. See [Native notch](docs/native-notch.md).
+Ally also finds **Antigravity** and **Grok Build** sessions. You can continue supported CLI sessions and Antigravity desktop chats in Ally. Grok Build Desktop and Antigravity IDE histories open for reading. See [provider support](docs/antigravity-and-grok-providers.md) and [Codex account switching](docs/codex-accounts.md).
 
 ## One conversation across your devices
 
-| | What you can do |
+These screenshots use the current Ally interface with sample conversations, tasks, and a fictional transit map. Select an image to see it at full size.
+
+### From a floating pill to a full reply
+
+Press `Ctrl+Shift+Q` to ask a question over another app. Fold the reply while you work, reopen it in the compact reader, or press `Ctrl+Shift+M` to expand the conversation. The full view supports Markdown tables, code, math, images, and tool activity.
+
+| Compact input | Folded reply |
 | --- | --- |
-| **Desktop** | Switch between Claude Code and Codex, browse and search native sessions, follow live activity, and resize the floating window. Dock the pill into the top notch, where the running reply and Ally's greeting show live. Reopening restores your selected chat and saved draft. |
-| **Codex accounts** | Sign in to several ChatGPT accounts. They share one chat history, so when one reaches its usage limit the same chat continues on your next available account — no handoff. |
-| **Phone** | Continue the same chats, share text and attachments into Ally, review real approval requests, and open the agent monitor. Hold the power button to talk: Ally suggests a chat, and you confirm or pick another before sending. |
-| **Watch** | Hold to talk, browse rich replies and images, switch chats, review supported questions and approvals, and read answers aloud. Always-on display keeps live agent progress visible past the system's return timer. |
-| **Voice** | Use local transcription or configured Google Cloud streaming speech. Speak over playback to interrupt it; text remains available when voice is offline. |
-| **Circle and draw** | Select a screen region, attach it to your next question, and explore explanations on a movable drawing board with sketch tools and interactive diagrams. |
-| **Stay in control** | Keep drafts per chat, queue follow-ups, steer supported active turns, stop work, and return to older replies without losing the latest response. |
+| ![Floating input with screen, clipboard and agent controls](docs/assets/screenshots/pill.png) | ![Question with its latest reply folded](docs/assets/screenshots/folded.png) |
+| **Compact reader** | **Notch preview** |
+| ![Latest reply expanded below the question](docs/assets/screenshots/reader.png) | ![Selected conversation in the notch with a link back to chat](docs/assets/screenshots/notch.png) |
 
-### Small window, full context
+With the optional [native notch](docs/native-notch.md), drag the pill to the top edge to dock it. The adapter lives in the private `ally-study` submodule. The floating window works without it.
 
-- **Rich replies:** Markdown, math, code, tool activity, reported usage, and image thumbnails, with supported local visualizations opening in a sandboxed viewer.
-- **Useful context:** clipboard and selected-screen attachments, with optional query-time screen attachment controlled by the user.
-- **Activity at a glance:** active, unread, stopped, error, and needs-input states across the desktop and companion surfaces. Phone widgets, Quick Settings, and a Wear tile offer quick entry points.
-- **A consistent look:** coordinated orb, glow, robot, palette, and appearance settings. The compact reader keeps older answers reachable inside a bounded card.
-- **Chat search:** find any conversation by keyword from the sidebar, the notch chat picker, and the assistant's chat selector.
-- **Optional integrations:** cross-chat tools, realtime perception, and robot context can extend the agents through their existing interfaces.
+### Chief of Staff and live calls
+
+Select **Ally** in the sidebar to see which agents are working, which tasks need your input, and what finished recently. Open a task to return to its chat. With [Gemini Live configured](docs/chief-of-staff.md), you can ask for an update by voice, mute the microphone, or share your screen.
+
+| Chief of Staff | Live call |
+| --- | --- |
+| ![Chief of Staff showing an approval, two running tasks and recent results](docs/assets/screenshots/chief.png) | ![Live call with a transcript and microphone, camera, screen sharing and hang-up controls](docs/assets/screenshots/call.png) |
+
+### Circle and draw
+
+Press `Ctrl+Shift+Space` to circle part of the screen. In this example, the question is where to change lines. The [drawing board](docs/pill-canvas-workflow.md) marks the interchange directly on the map.
+
+| Circle selection | Drawing board |
+| --- | --- |
+| ![Circle around Central station on the sample metro map](docs/assets/screenshots/circle.png) | ![Drawing board highlighting the interchange at Central](docs/assets/screenshots/board.png) |
+
+### Meeting mode
+
+Choose which sources Ally can use before starting a meeting. Notes and answers go into the selected chat. For ordinary dictation, [voice settings](docs/voice-and-notifications.md) support local transcription and configured Google Cloud speech.
+
+<img src="docs/assets/screenshots/meeting.png" alt="Meeting setup with computer audio and screen selected and microphone off" width="456" />
+
+### Phone and watch
+
+[Pair your phone or watch](wear-app/README.md) to follow desktop work, answer questions, and review supported approvals. On Android, share files into a chat or open Chief of Staff to switch between text and voice. On Wear OS, hold to talk, switch chats, and read or listen to replies.
+
+| Android chat | Chief of Staff in text mode | Wear OS voice input |
+| --- | --- | --- |
+| <img src="docs/assets/screenshots/android-chat.png" alt="Codex conversation about station markers on Android" width="270" /> | <img src="docs/assets/screenshots/android-chief.png" alt="Chief text conversation with cards linking to two running agent tasks" width="270" /> | <img src="docs/assets/screenshots/watch.png" alt="Wear OS listening screen transcribing a question about changing lines" width="230" /> |
+
+The Android screenshots use a Pixel 7. The watch image shows the Wear OS interface rendered in a round preview on that phone. For a separate on-device session, see [Phone Codex](wear-app/README.md#phone-codex).
 
 ## Bring phone context to your desktop
 
-Opt-in **hold-close handoff** uses nearby Bluetooth plus a deliberate three-second hold to open a local screen-context review. Its on/off preference persists; Android service limits still apply. Review the draft, choose a chat and explicitly Send. Original documents can be attached through Android Share or a system file picker; a screenshot does not transfer the entire file.
+Opt-in **hold-close handoff** uses nearby Bluetooth plus a deliberate three-second hold to open a local screen-context review. Its on/off preference persists. Android service limits still apply. Review the draft, choose a chat and select **Send**. Original documents can be attached through Android Share or a system file picker. A screenshot does not transfer the entire file.
 
 Structured context distinguishes observed app/URL/document/media fields from unavailable information. Supported original PDFs can include file details and page count. **Large-file transfers** are chunked and resumable — the desktop bridge and Android client both support restart-safe upload with per-chunk and whole-file SHA-256 integrity (100 MB limit, resume from last acknowledged offset).
 
-**Phone control** lets an agent drive your phone through the Ally app's accessibility service, over any network with no ADB. Turn on **Ally control** once in Android's Accessibility settings. One approval starts a timed session for that chat (15 minutes by default); a notification with **Stop** shows while it runs and the screen stays on. If the phone is locked, Ally shows Android's own fingerprint/face/PIN prompt and continues once you unlock. Passwords, payments, permission prompts and Send/Pay/Delete-style buttons are always left to you. The optional read-only scrcpy viewer requires ADB and a separate approval.
+**Phone control** lets an agent drive your phone through the Ally app's accessibility service, over any network with no ADB. Turn on **Ally control** once in Android's Accessibility settings. One approval starts a timed session for that chat (15 minutes by default). A notification with **Stop** shows while it runs and the screen stays on. If the phone is locked, Ally shows Android's own fingerprint/face/PIN prompt and continues once you unlock. Passwords, payments, permission prompts and Send/Pay/Delete-style buttons are always left to you. The optional read-only scrcpy viewer requires ADB and a separate approval.
 
-**Setup and exact limits:** [Device continuity guide](docs/device-continuity.md) · [Remaining features](docs/device-continuity-backlog.md). Android updates and staged desktop changes have separate deployment states; see the guide before assuming a feature is live.
+**Setup and exact limits:** [Device continuity guide](docs/device-continuity.md) · [Remaining features](docs/device-continuity-backlog.md). Android updates and staged desktop changes have separate deployment states. See the guide before assuming a feature is live.
+
 ## Quick start
 
 For development from source, install a current Node.js LTS release with npm and at least one supported agent: **Claude Code** or **Codex**. Sign in to that agent before using it through Ally.
@@ -66,8 +85,6 @@ npm ci
 npm run dev
 ```
 
-Then:
-
 1. Open **Settings → Agents** and check the CLI paths and default working folder.
 2. Choose Claude Code or Codex in the model menu.
 3. Start a chat or select an existing native session.
@@ -75,13 +92,17 @@ Then:
 
 Ally can discover the Codex desktop app’s bundled CLI on supported Windows installations. For chats owned by Codex desktop, the experimental desktop route uses the existing owner when configured; browsing history itself never acquires a writer. Ownership errors do not create an automatic fork.
 
-**Continue with:** [Desktop and voice setup](docs/getting-started.md) · [Phone and watch setup](wear-app/README.md) · [Chat ownership](docs/codex-chat-ownership.md)
+**Continue with** [Desktop and voice setup](docs/getting-started.md) · [Phone and watch setup](wear-app/README.md) · [Chat ownership](docs/codex-chat-ownership.md)
 
 ## Make Ally your own
 
 Open **Settings → Orb, glow & robot** to change appearance. Previews can simulate activity without opening the microphone or camera. Window dimensions and appearance settings persist, and manual resizing remains available.
 
-Useful desktop shortcuts use **Ctrl** on Windows/Linux and **⌘** on macOS:
+| Desktop appearance | Android styles |
+| --- | --- |
+| <img src="docs/assets/screenshots/appearance.png" alt="Orb styles, shared colour palettes and window glow controls with a live preview" width="425" /> | <img src="docs/assets/screenshots/android-styles.png" alt="Android Styles with a live orb preview, Match PC and four orb styles" width="270" /> |
+
+Use **Ctrl** on Windows and Linux or **⌘** on macOS.
 
 | Shortcut | Action |
 | --- | --- |
@@ -100,11 +121,11 @@ Global shortcuts depend on the operating system and can conflict with other appl
 
 <img src="docs/assets/architecture.svg" alt="Phone and watch connect through an authenticated bridge to Ally desktop, which connects to native agents and configured speech." width="960" />
 
-The device bridge listens on loopback. An explicitly configured HTTPS tunnel lets paired devices reach it remotely; development can use an ADB tunnel. **Keep the PC, Ally, and the chosen connection running.** This is a connection to your desktop agents, not an independently hosted cloud agent.
+For desktop chats, the device bridge listens on loopback. An explicitly configured HTTPS tunnel lets paired devices reach it remotely. Development can use an ADB tunnel. **Keep the PC, Ally, and the chosen connection running.** Android builds with the optional phone Codex runtime can also run local sessions. Those sessions are separate from desktop chats.
 
 Approvals are real requests from the underlying tool or device, with explicit answers and expiry. Full access does not bypass mandatory confirmations. An automatic review rejection does not create an Allow prompt that Ally can display later.
 
-Microphone and screen access follow the selected feature’s explicit activation and permissions. Audio recordings stay in memory in Ally’s voice path; configured cloud speech sends audio or reply text to that provider. Credentials remain in the desktop’s configuration, and pairing tokens must be kept private. See [voice](docs/voice-and-notifications.md), [device controls](docs/phone-control.md), and [visual context](docs/pill-canvas-workflow.md) for the individual boundaries.
+Microphone and screen access follow the selected feature’s explicit activation and permissions. Audio recordings stay in memory in Ally’s voice path. Configured cloud speech sends audio or reply text to that provider. Credentials remain in the desktop’s configuration, and pairing tokens must be kept private. See [voice](docs/voice-and-notifications.md), [device controls](docs/phone-control.md), and [visual context](docs/pill-canvas-workflow.md) for the individual boundaries.
 
 ## Development
 
@@ -148,6 +169,8 @@ Start with the [documentation index](docs/README.md) for setup, daily use, archi
 | Android phone and Wear OS builds | [Companion guide](wear-app/README.md) |
 | Local transcription and model-cache setup | [Speech worker](speech-service/README.md) |
 | Questions, approvals, and device controls | [Interactions](docs/chat-interactions.md) · [Phone controls](docs/phone-control.md) |
+| Chief of Staff and live calls | [Chief setup](docs/chief-of-staff.md) |
+| Antigravity and Grok Build | [Supported sessions](docs/antigravity-and-grok-providers.md) |
 | Several Codex accounts and automatic switching | [Codex accounts](docs/codex-accounts.md) |
 | The top-edge notch | [Native notch](docs/native-notch.md) |
 | Circle, drawing boards, and diagrams | [Pill and canvas](docs/pill-canvas-workflow.md) · [Visualization artifacts](docs/drawing-artifacts-and-phone-approvals.md) |
@@ -157,5 +180,5 @@ Start with the [documentation index](docs/README.md) for setup, daily use, archi
 
 The product page at [ally-taupe.vercel.app](https://ally-taupe.vercel.app) is a static site in [`site/`](site/), deployed by Vercel from this repository.
 
-Ally v2 retired its standalone web build, `ally-remote-service`, Supabase sync, Discord integration, browser extension, and earlier in-app model/tool loop. Current agent work goes through Claude Code or Codex. See [the deployment history](docs/vercel-retired-deployments.md).
+Ally v2 retired its standalone web build, `ally-remote-service`, Supabase sync, Discord integration, browser extension, and earlier in-app model/tool loop. See [the deployment history](docs/vercel-retired-deployments.md).
 

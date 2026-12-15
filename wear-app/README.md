@@ -4,7 +4,11 @@
 
 [← Ally](../README.md) · [Documentation](../docs/README.md) · [Voice and alerts](../docs/voice-and-notifications.md) · [Validation history](VERIFICATION.md)
 
-This Gradle project contains the native Kotlin / Compose phone and watch companions. Both connect to the desktop’s authenticated bridge and retain the original agent, session, and working folder. They do not run an independent agent backend on the device.
+This Gradle project contains the native Kotlin / Compose phone and watch companions. Both connect to the desktop’s authenticated bridge and retain the original agent, session, and working folder. The phone can also run its own Codex sessions.
+
+## Phone Codex
+
+On supported Android phones, open **Settings → Phone Codex**, sign in on the phone, then choose **New phone chat**. Local chats start read-only and use a separate sign-in from your PC. The default phone build bundles the arm64 runtime. Build with `-PphoneCodex=false` for a smaller desktop-only companion. See [Phone Codex setup and limits](../docs/android-codex-feasibility.md).
 
 ## Choose your surface
 
