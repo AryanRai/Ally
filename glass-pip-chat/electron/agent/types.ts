@@ -15,6 +15,8 @@ export interface AgentRobotContext {
 }
 
 export interface AgentRunOptions {
+  /** Prevent delegated turns from receiving another forwarding bridge. */
+  delegated?: boolean;
   /** Canonical queue identity for linked device conversations. */
   queueKey?: string;
   /** Receipt from the exact stopped session; never a replay of its last input. */

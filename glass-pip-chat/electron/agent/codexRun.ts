@@ -171,7 +171,7 @@ export function runCodexTurn(opts: AgentRunOptions, emit: (event: AgentEvent) =>
         const created = await rpc.request('thread/start', { ...config, ephemeral: !!opts.ephemeral });
         sessionId = created.thread.id;
         priorEffort = created.reasoningEffort;
-        if (!opts.ephemeral) await rpc.request('thread/name/set', { threadId: sessionId, name: chatTitle(opts.prompt) }).catch(() => { /* Naming must never prevent an authorized send. */ });
+        if (!opts.ephemeral) await rpc.request('thread/name/set', { threadId: sessionId, name: chatTitle(opts.delegated && opts.title ? opts.title : opts.prompt) }).catch(() => { /* Naming must never prevent an authorized send. */ });
       }
       if (!opts.ephemeral && !finished) {
         codexAccounts.bind(sessionId!, accountId);
@@ -197,7 +197,8 @@ export function runCodexTurn(opts: AgentRunOptions, emit: (event: AgentEvent) =>
       const result = await rpc.request('turn/start', {
         threadId: sessionId,
         input: [{ type: 'text', text: opts.prompt }, ...(opts.images ?? []).map(file => ({ type: 'localImage', path: file }))],
-        ...(opts.reasoningEffort && priorEffort !== undefined ? { effort: opts.reasoningEffort } : {}),
+        ...(opts.model && opts.model !== 'default' ? { model: opts.model } : {}),
+        ...(opts.reasoningEffort ? { effort: opts.reasoningEffort } : {}),
       });
       startingTurn = false;
       accepted = true;

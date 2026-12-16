@@ -97,3 +97,18 @@ it('registers upload and requires one real approval before dispatch; duplicate I
   expect(fixture.request.mock.calls.filter(call=>call[1].operation==='upload')).toHaveLength(1);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+it('requires an actual decision before an external Antigravity browser operation',async()=>{
+ registerBrowserTools();
+ const tool=fixture.tools.get('browser_control');
+ const chatId='antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43';
+ const args={chatId,backend:'chrome',profileId:'profile',operation:'snapshot',tabId:'12'};
+ const before=fixture.request.mock.calls.length;
+ consent.request.mockResolvedValueOnce({action:'decline'});
+ await expect(tool.handler(args,{external:true})).rejects.toThrow(/not approved/);
+ expect(fixture.request.mock.calls.length).toBe(before);
+ consent.request.mockResolvedValueOnce({action:'accept'});
+ await tool.handler(args,{external:true});
+ expect(fixture.request.mock.calls.length).toBe(before+1);
+ expect(managed).toHaveBeenCalledWith('antigravity',chatId.slice(12));
+});

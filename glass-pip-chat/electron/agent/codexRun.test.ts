@@ -52,8 +52,8 @@ describe('Codex turn lifecycle', () => {
     rpc.request.mockImplementation(async (method: string) => method === 'turn/start'
       ? { turn: { id: 'turn' } }
       : { thread: { id: 'thread' }, reasoningEffort: 'medium' } as any);
-    runCodexTurn({ ...opts, reasoningEffort: effort }, event => events.push(event)); await flush();
-    expect(rpc.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({ effort }));
+    runCodexTurn({ ...opts, model:'gpt-6.3-astra', reasoningEffort: effort }, event => events.push(event)); await flush();
+    expect(rpc.request).toHaveBeenCalledWith('turn/start', expect.objectContaining({ effort, model:'gpt-6.3-astra' }));
     rpc.onNotification?.('turn/completed', { threadId: 'thread', turn: { status: 'completed' } });
     await flush();
     expect(rpc.request).toHaveBeenCalledWith('thread/settings/update', { threadId: 'thread', effort: 'medium' }, 3000);

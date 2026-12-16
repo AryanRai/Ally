@@ -207,7 +207,7 @@ describe('Antigravity MCP registration & caller auth', () => {
       expect(isAntigravityMcpRegistered(url1, home)).toBe(true);
       expect(JSON.parse(fs.readFileSync(agFile, 'utf8')).mcpServers).toEqual({
         existing: { command: 'uvx' },
-        ally_chats: { url: url1 },
+        ally_chats: { serverUrl: url1 + '?client=antigravity' },
       });
 
       refreshAntigravityMcpUrl(url2, home);
@@ -231,4 +231,9 @@ describe('Antigravity MCP registration & caller auth', () => {
     expect(gate).toEqual({ ok: true, caller: 'antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43' });
     expect(originatingChat({ chatId: 'antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43' })).toBe('antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43');
   });
+});
+
+it('keeps native Antigravity HTTP callers external, even if a caller query is supplied',()=>{
+ const token='a'.repeat(48);
+ expect(authorize({method:'POST',url:'/mcp/'+token+'?client=antigravity&caller=codex:invalid',headers:{host:'127.0.0.1:18767','mcp-session-id':'optional'}},token,18767)).toEqual({ok:true,external:true});
 });

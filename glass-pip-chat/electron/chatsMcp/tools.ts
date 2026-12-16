@@ -1,6 +1,7 @@
 // The ally-chats tools: find, read and message any Claude Code / Codex chat,
 // and bring a chat to the front in Ally. Device tools (watch/phone) plug in
 // through `registerDeviceTool`.
+import { overrideSchema, overrides, type Overrides } from './workers.js';
 import type { FollowupIntent } from '../agent/followups.js';
 import type { AgentHistoryMessage, AgentProvider } from '../agent/types.js';
 import { AGENT_PROVIDERS, isAgentProvider } from '../agent/providers.js';
@@ -8,6 +9,7 @@ import { fail, text, type CallContext, type ToolDef } from './protocol.js';
 import { chatText, type ChatIndex, type IndexedChat } from './search.js';
 
 export interface SendResult {
+  worker?: Record<string, unknown>;
   status: 'replied' | 'still_running' | 'queued' | 'steered' | 'unsupported' | 'unconfirmed' | 'error';
   accepted?: boolean;
   turnId?: string;
@@ -17,7 +19,8 @@ export interface SendResult {
   error?: string;
 }
 
-export interface SendOptions {
+export interface SendOptions extends Overrides {
+  signal?: AbortSignal;
   wait: boolean;
   timeoutMs: number;
   caller?: string;
@@ -26,6 +29,7 @@ export interface SendOptions {
 }
 
 export interface ToolDeps {
+  resolve?(id:string,ctx:CallContext,provider:AgentProvider):string;
   index: ChatIndex;
   load(provider: AgentProvider, id: string): Promise<{ messages: AgentHistoryMessage[]; cwd?: string; title?: string }>;
   send(target: { provider: AgentProvider; id: string; cwd?: string; title: string }, message: string, opts: SendOptions): Promise<SendResult>;
@@ -158,7 +162,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
       description: [
         'Forward a message to another Claude Code, Codex, Antigravity or Grok chat, as the user, and (by default) wait for that chat\'s reply so you can relay it, including any questions it asks the user.',
         'Only use when the user asked to forward/route something there. Write the message as the user would, keeping their intent and details.',
-        'The target chat runs with its normal permissions in its own folder. Set open_in_ally to make it the active chat in Ally.',
+        'The target chat runs with its normal permissions in its own folder. For new turns pass model and effort. With wait_for_reply=false use the run_id to check delivery and completion. Set open_in_ally to make it the active chat in Ally.',
       ].join(' '),
       inputSchema: {
         type: 'object',
@@ -167,16 +171,19 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
           provider: providerProp,
           chat_id: { type: 'string' },
           message: { type: 'string', description: 'What to send, in the user\'s voice' },
+          ...overrideSchema,
           mode: { type: 'string', enum: ['auto', 'steer', 'queue'], default: 'auto', description: 'For an authorized Dot: auto prefers supported steering, queue waits, steer refuses if unavailable.' },
           wait_for_reply: { type: 'boolean', default: true },
-          timeout_seconds: { type: 'integer', minimum: 10, maximum: 600, default: 180 },
+          timeout_seconds: { type: 'integer', minimum: 0, maximum: 600, default: 180 },
           open_in_ally: { type: 'boolean', default: false, description: 'Also switch Ally to that chat' },
         },
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Send to chat' },
       handler: async (args, ctx: CallContext) => {
         const provider = asProvider(args.provider);
-        const id = asString(args.chat_id, 'chat_id', 200);
+        const raw = asString(args.chat_id, 'chat_id', 200);
+        const id = deps.resolve?.(raw,ctx,provider) ?? raw;
+        const modelOptions = overrides(args,provider);
         const message = asString(args.message, 'message');
         if (ctx.caller === `${provider}:${id}`) return fail('That is the chat you are in. Answer here instead of forwarding to yourself.');
         const chat = await findChat(deps, provider, id);
@@ -185,7 +192,8 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
         if (intent !== 'auto' && intent !== 'steer' && intent !== 'queue') return fail('Choose auto, steer or queue.');
         if (args.open_in_ally === true) deps.open(target);
         const wait = args.wait_for_reply !== false;
-        const result = await deps.send(target, message, { wait, timeoutMs: clampInt(args.timeout_seconds, 180, 10, 600) * 1000, caller: ctx.caller, external: ctx.external, intent });
+        const result = await deps.send(target, message, { wait, timeoutMs: clampInt(args.timeout_seconds, 180, 0, 600) * 1000, caller: ctx.caller, external: ctx.external, intent, ...modelOptions, signal:ctx.signal });
+        if (result.worker) return text(JSON.stringify(result.worker),result.worker);
         if (result.status === 'unsupported') return fail(result.error ?? 'Steering is unavailable.');
         if (result.status === 'error') return fail(`Could not deliver to "${chat.title}": ${result.error}`);
         if (result.status === 'unconfirmed' || (result.status === 'still_running' && result.accepted !== true)) return fail(`Delivery to "${chat.title}" is unconfirmed. Check that chat before retrying; do not claim it was sent. ${result.error ?? ''}`);
@@ -218,6 +226,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
 
 /** Guidance sent at initialize so agents use the tools well. */
 export const SERVER_INSTRUCTIONS = [
+  'For user-requested delegation, call ally_list_models for the selected provider. Never infer that a model is retired from one failed turn. Use ally_create_chat for a new worker or ally_send_to_chat for an existing conversation. Pass wait_for_reply:false to start in parallel, then ally_wait_chats or ally_chat_status. Running does not confirm provider acceptance. Never retry uncertain delivery. Show approval and question prompts to the user and wait for the actual decision. Use ally_cancel_chat only for a matching worker.',
   'Use ally_usage to check account-wide Codex/Claude plan allowances when deciding where to route authorized work. Unknown/stale is not exhausted or available. Do not infer balance from token costs, switch providers, or resend an uncertain message automatically.',
   'Ally connects the user\'s Claude Code, Codex, Antigravity and Grok chats.',
   'Drawing and visual tutoring are native tools in every chat surface, including phone/watch, pill, full chat and notch. When asked to draw on the PC, call study_open then visual_tutor_draw or study_diagram (or study_manim for animated lessons); do not substitute a fenced program or formatted text for an actual displayed diagram. No shortcut or Circle to Ask required. Default blank board; capture:true only when the user asks to use the current desktop screen, one snapshot only. study_diagram supports runtime three (THREE plus OrbitControls globals) and mermaid (pre.mermaid automatically rendered), bundled offline inside an isolated frame. Check tool results before claiming display. Native shortcut Study step()/say() continues to work.',

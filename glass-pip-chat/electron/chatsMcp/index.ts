@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { forwardDelivery } from './forwardDelivery.js';
+import { Workers } from './workers.js';
+import { hideWorker } from './workerVisibility.js';
+import { providerModels } from './providerModels.js';
+import { desktopInteraction } from '../agent/desktopApprovals.js';
+import { interactions } from '../devices/interactions.js';
+import { startAgentRun, stopAgentRun } from '../agent/runner.js';
 import { deliverForwardInput } from './forwardInput.js';
 import { trySteerManagedSession } from '../agent/runner.js';
 import type { SendOptions } from './tools.js';
@@ -110,6 +115,38 @@ export async function searchChats(query: unknown, limit = 20): Promise<{ hits: S
   return { hits: index.search(q, { limit: Math.max(1, Math.min(30, Math.floor(limit) || 20)) }), pending: index.pending };
 }
 
+const workers = new Workers({
+  hide: hideWorker, stop: stopAgentRun, permission: () => agentConfig().permission,
+  models: p => providerModels(p, agentConfig()),
+  start: async (opts, event, pause) => {
+    let id = opts.sessionId;
+    const key = () => id ? opts.provider + ':' + id : undefined;
+    const cfg = agentConfig();
+    const resumes = new Map<string, () => void>();
+    const unsubscribe = interactions.subscribe(e => {
+      if (e.type === 'interaction_closed') {
+        resumes.get(e.id)?.();
+        resumes.delete(e.id);
+      } else if (e.request.chatId === key()) {
+        const q = e.request;
+        resumes.set(q.id, pause({
+          state: q.kind === 'question' ? 'needs_user' : 'needs_approval',
+          prompt: q.desktopOnly ? 'Private input requested on Ally desktop.' :
+            [q.title, q.detail, ...q.fields.map(f => f.label)].filter(Boolean).join('\n'),
+        }));
+      }
+    });
+    try {
+      return await startAgentRun({ ...opts, delegated: true }, (_, e) => {
+        if ('sessionId' in e && e.sessionId) id = e.sessionId;
+        if (e.kind === 'done') unsubscribe();
+        event(e);
+      }, opts.provider === 'claude' ? cfg.claudePath : opts.provider === 'codex' ? cfg.codexPath : undefined,
+      desktopInteraction(key), 'desktop');
+    } catch (error) { unsubscribe(); throw error; }
+  },
+});
+
 async function send(target: { provider: AgentProvider; id: string; cwd?: string; title: string }, message: string, opts: SendOptions): Promise<SendResult> {
   const key = `${target.provider}:${target.id}`;
 
@@ -122,6 +159,9 @@ async function send(target: { provider: AgentProvider; id: string; cwd?: string;
     (await listRunningSessions()).some(s => s.provider === target.provider && s.id === target.id);
   // The live ownership and loop guard can change during native activity discovery.
   if (opts.caller && forwarding.has(opts.caller)) return { status: 'error', reply: '', error: 'a forwarded turn cannot forward again' };
+  if ((opts.model || opts.reasoningEffort) && (listedBusy || forwarding.has(key) || messageQueue.managed(key) || messageQueue.snapshot(key).items.length)) {
+    return {status:'error',reply:'',error:'Wait for the current turn before changing model or effort.'};
+  }
   const receiptId = randomUUID();
   return deliverForwardInput({
     intent: opts.intent ?? 'auto', external, forwardedTarget: forwarding.has(key),
@@ -135,12 +175,11 @@ async function send(target: { provider: AgentProvider; id: string; cwd?: string;
       messageQueue.enqueue(key, { id: receiptId, text: prompt, permission: external ? 'readonly' : cfg.permission });
       return { mayNeedManualSend: !managed };
     },
-    start: () => {
-      forwarding.add(key);
-      return forwardDelivery(emit => startForwardedRun({ provider: target.provider, prompt, title: target.title, cwd: target.cwd || cfg.defaultCwd,
-        sessionId: target.id, permission: external ? 'readonly' : cfg.permission, codexDesktop: cfg.codexDesktop === true },
-        (_runId, event) => emit(event), target.provider === 'claude' ? cfg.claudePath : target.provider === 'codex' ? cfg.codexPath : undefined),
-        opts.wait, opts.timeoutMs, () => forwarding.delete(key));
+    start: async () => {
+      const worker = await workers.launch({ provider:target.provider, prompt, title:target.title, cwd:target.cwd || cfg.defaultCwd,
+        sessionId:target.id, permission:external?'readonly':cfg.permission, codexDesktop:cfg.codexDesktop===true,
+        model:opts.model, reasoningEffort:opts.reasoningEffort },opts,opts.wait,opts.timeoutMs);
+      return {status:worker.state==='idle'?'replied':worker.state==='error'?'error':'still_running',reply:worker.reply??'',error:worker.error,worker};
     },
   });
 }
@@ -171,7 +210,7 @@ let followups: Followups | undefined;
 export const allyToolDefs = () => tools();
 export const allyAgentConfig = () => agentConfig();
 
-const tools = () => [...chatTools({ index, load, send, open, running: listRunningSessions }), usageTool(() => readProviderUsage(agentConfig().codexPath)), ...(followups ? [followupTool(followups)] : []), ...deviceTools.values()];
+const tools = () => [...workers.tools(), ...chatTools({ index, load, send, open, resolve: (id,c,p)=>workers.resolve(id,c,p), running: listRunningSessions }), usageTool(() => readProviderUsage(agentConfig().codexPath)), ...(followups ? [followupTool(followups)] : []), ...deviceTools.values()];
 
 // ---------------------------------------------------------------------------
 // HTTP server
@@ -235,6 +274,7 @@ export function authorize(req: { method?: string; url?: string; headers: Record<
     return typeof externalToken === 'string' && /^[a-f0-9]{48}$/.test(externalToken) && sameToken(externalToken, desktopToken)
       ? { ok: true, external: true } : { ok: false, status: 403 };
   }
+  if (url.searchParams.get('client') === 'antigravity') return {ok:true,external:true};
   return { ok: true, caller: caller && CHAT_KEY_RE.test(caller) ? caller : undefined };
 }
 
@@ -334,6 +374,7 @@ function readJsonFile(file: string): Record<string, any> {
 export function isAntigravityMcpRegistered(url: string, home = os.homedir()): boolean | null {
   const paths = antigravityMcpConfigPaths(home);
   if (!paths.length) return null;
+  url = antigravityUrl(url);
   if (!url) return false;
   return paths.some(file => {
     const cfg = readJsonFile(file);
@@ -342,13 +383,23 @@ export function isAntigravityMcpRegistered(url: string, home = os.homedir()): bo
   });
 }
 
+function antigravityUrl(url:string) {
+  if (!url) return url;
+  const endpoint = new URL(url);
+  endpoint.searchParams.set('client','antigravity');
+  return endpoint.href;
+}
+
 export function registerAntigravityMcp(url: string, home = os.homedir()): string {
+  url = antigravityUrl(url);
   const paths = antigravityMcpConfigPaths(home);
   if (!paths.length) return 'Antigravity not found';
   for (const file of paths) {
-    const cfg = readJsonFile(file);
+    const cfg = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file,'utf8')) : {};
+    if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) throw Error('Invalid Antigravity MCP configuration');
     const servers = cfg.mcpServers && typeof cfg.mcpServers === 'object' ? { ...cfg.mcpServers } : {};
-    servers[SERVER_NAME] = { url };
+    servers[SERVER_NAME] = { ...servers[SERVER_NAME], serverUrl:url };
+    delete servers[SERVER_NAME].url;
     fs.writeFileSync(file, JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + '\n', 'utf8');
   }
   return 'added';
@@ -368,13 +419,14 @@ export function unregisterAntigravityMcp(home = os.homedir()): void {
 /** If ally_chats is already registered in Antigravity, keep its URL in sync with the active port/token. */
 export function refreshAntigravityMcpUrl(url: string, home = os.homedir()): void {
   if (!url) return;
+  url = antigravityUrl(url);
   for (const file of antigravityMcpConfigPaths(home)) {
     if (!fs.existsSync(file)) continue;
     const cfg = readJsonFile(file);
     const entry = cfg.mcpServers?.[SERVER_NAME];
-    if (!entry || entry.url === url) continue;
-    const servers = { ...cfg.mcpServers, [SERVER_NAME]: { ...entry, url } };
-    delete servers[SERVER_NAME].serverUrl;
+    if (!entry || (entry.serverUrl === url && !entry.url)) continue;
+    const servers = { ...cfg.mcpServers, [SERVER_NAME]: { ...entry, serverUrl: url } };
+    delete servers[SERVER_NAME].url;
     fs.writeFileSync(file, JSON.stringify({ ...cfg, mcpServers: servers }, null, 2) + '\n', 'utf8');
   }
 }

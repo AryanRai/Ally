@@ -23,3 +23,11 @@ it('binds chat identity and forwards only validated operation fields', () => {
   expect(() => operationArgs({operation:'press',tabId:'12',key:'Ctrl+L'})).toThrow();
   expect(() => operationArgs({operation:'click',tabId:'12',ref:'bad]selector'})).toThrow();
 });
+
+it('accepts Antigravity UUIDs and Grok identities without letting a caller impersonate another chat',()=>{
+  const id='antigravity:09bd1b0b-3a28-409e-bf73-e0352a3eac43';
+  expect(callerKey(undefined,id)).toBe(id);
+  expect(callerKey('grok:worker-1',undefined)).toBe('grok:worker-1');
+  expect(()=>callerKey('codex:foo',id)).toThrow();
+  expect(()=>callerKey(undefined,'antigravity:missing')).toThrow();
+});

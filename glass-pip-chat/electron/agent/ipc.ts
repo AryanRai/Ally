@@ -1,3 +1,4 @@
+import { visibleSessions, visibleWorkerRow } from '../chatsMcp/workerVisibility.js';
 import { interactions } from '../devices/interactions.js';
 import { interruptedSessions } from './interrupted.js';
 import { configureUnread, discoveryReadStates, unreadState, acknowledgeUnread } from './unread.js';
@@ -214,16 +215,16 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
   ipcMain.handle('agent:stop', (_, runId: string) => stopAgentRun(runId));
 
   ipcMain.handle('agent:activity', event => { fromMain(event); return readAgentMonitor(); });
-  ipcMain.handle('agent:runningSessions', () => listRunningSessions());
-  ipcMain.handle('agent:listSessions', (_, provider: AgentProvider, limit?: number) => provider === 'codex' ? listCodexChats(limit) : listAgentSessionsAsync(provider, limit));
+  ipcMain.handle('agent:runningSessions', async () => (await listRunningSessions()).filter(visibleWorkerRow));
+  ipcMain.handle('agent:listSessions', async (_, provider: AgentProvider, limit?: number) => visibleSessions(provider, await (provider === 'codex' ? listCodexChats(limit) : listAgentSessionsAsync(provider, limit))));
   ipcMain.handle('agent:listSessionsPage', async (event, provider: AgentProvider, cursor?: string) => {
     fromMain(event);
     if (!isAgentProvider(provider) || (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 16000))) throw Error('Invalid chat page');
-    if (provider === 'codex') return listCodexChatsPage(30, cursor);
+    if (provider === 'codex') { const page=await listCodexChatsPage(30,cursor); return {...page,sessions:visibleSessions(provider,page.sessions)}; }
     const offset = cursor === undefined ? 0 : Number(cursor);
     if (!Number.isSafeInteger(offset) || offset < 0) throw Error('Invalid chat page');
     const rows = await listAgentSessionsAsync(provider, offset + 31);
-    return { sessions: rows.slice(offset, offset + 30), nextCursor: rows.length > offset + 30 ? String(offset + 30) : undefined };
+    return { sessions: visibleSessions(provider,rows.slice(offset, offset + 30)), nextCursor: rows.length > offset + 30 ? String(offset + 30) : undefined };
   });
 
   ipcMain.handle('agent:readStates', (_, keys?: string[]) => discoveryReadStates(Array.isArray(keys) ? keys.filter(key => typeof key === 'string' && CHAT_KEY_RE.test(key)) : []));
