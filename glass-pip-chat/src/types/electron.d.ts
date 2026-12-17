@@ -200,6 +200,11 @@ export interface PipAPI {
     pickFolder: (current?: string) => Promise<string | null>;
     onEvent: (callback: (data: { runId: string; event: AgentEvent }) => void) => () => void;
   };
+  freefall?: {
+    status():Promise<{issue:string;models:string[];task?:import('../../electron/freefall/session').State}>;
+    start(task:{text:string;mode:'preview'|'live';model?:string}):Promise<import('../../electron/freefall/session').State>;
+    stop(id:string):Promise<void>;
+  };
   /** ally-chats MCP server (electron/chatsMcp) */
   chatsMcp: {
     status: () => Promise<{ running: boolean; port?: number; tools: string[]; indexed: number }>;

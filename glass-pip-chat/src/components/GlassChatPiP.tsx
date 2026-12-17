@@ -1,3 +1,4 @@
+import FreefallBar from './FreefallBar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -582,7 +583,7 @@ export default function GlassChatPiP() {
                 screenAutoAttach={screenAutoAttach}
                 onScreenAutoAttachToggle={() => setScreenAutoAttach(value => !value)}
                 onClipboardAutoAttachToggle={() => context.setContextToggleEnabled(!context.contextToggleEnabled)}
-                menuControls={<PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} />}
+                menuControls={<><FreefallBar draft={input}/><PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} /></>}
                 currentModel={conversation.model}
                 showModelSelector={showModelSelector}
                 onModelSelectorToggle={() => setShowModelSelector(s => !s)}
@@ -683,6 +684,7 @@ export default function GlassChatPiP() {
                 </div>}
                 <CircleSelectionControls />
                 <VisualTutorControls tutor={tutor} disabled={!activeChat || activeIsWorking || externalWorking} />
+                <FreefallBar draft={input}/>
                 <PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} />
                 <MessageQueueStack chatId={activeChat?.agent?.sessionId ? `${activeChat.agent.provider}:${activeChat.agent.sessionId}` : undefined} />
                 {screenNotice && <div role="status" className="border-t border-border px-3 py-2 text-xs text-foreground/80">{screenNotice}</div>}

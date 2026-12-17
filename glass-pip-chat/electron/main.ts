@@ -7,6 +7,7 @@ import { registerCursorIpc, stopCursorWatch } from './ipc/cursor.js';
 import { registerAgentIpc } from './agent/ipc.js';
 import { registerCircleIpc, startCircle } from './capture/circle.js';
 import { registerVisualTutorIpc } from './visualTutor/ipc.js';
+import { registerFreefall } from './freefall/index.js';
 import { registerBrowserTools } from './browser/index.js';
 import { startShakeDetection, stopShakeDetection } from './capture/shake.js';
 import { registerSurfaceCoordinator, revealFloatingSurface, toggleAllySurface } from './surface/coordinator.js';
@@ -48,6 +49,7 @@ registerVisualTutorIpc(getWindow);
 void import('./look/ipc.js').then(m => m.registerLookIpc(getWindow));
 void import('./ipc/attachments.js').then(m => m.registerAttachmentIpc(getWindow));
 registerBrowserTools();
+registerFreefall(getWindow);
 registerAgentIpc(getWindow, config => {
   // `screen` (used by the detector) is only available once the app is ready
   void app.whenReady().then(() => {
