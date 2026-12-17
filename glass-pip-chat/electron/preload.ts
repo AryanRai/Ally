@@ -314,6 +314,11 @@ const pipAPI = {
   },
 
   // ally-chats MCP server: cross-chat find / read / forward for every agent
+  freefall: process.platform === 'win32' ? {
+    status: () => ipcRenderer.invoke('freefall:status'),
+    start: (task:unknown) => ipcRenderer.invoke('freefall:start',task),
+    stop: (id:string) => ipcRenderer.invoke('freefall:stop',id),
+  } : undefined,
   chatsMcp: {
     status: () => ipcRenderer.invoke('chatsMcp:status'),
     appStatus: () => ipcRenderer.invoke('chatsMcp:appStatus'),
