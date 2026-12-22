@@ -38,6 +38,8 @@ interface ExpandedHeaderProps {
   onSpeechToggle: () => void;
   messages?: Message[];
   agentLabel?: string;
+  /** Shown before the title, e.g. a way back */
+  leading?: React.ReactNode;
 }
 
 const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
@@ -63,6 +65,7 @@ export default function ExpandedHeader({
   onSpeechToggle,
   messages = [],
   agentLabel,
+  leading,
 }: ExpandedHeaderProps) {
   const hasClipboard = hasNewContext && !!(contextData.clipboard || contextData.selectedText);
 
@@ -77,6 +80,7 @@ export default function ExpandedHeader({
         <span className="select-none font-tanker text-[15px] leading-none tracking-wide text-foreground">ALLY</span>
         <span className="h-3 w-px shrink-0 bg-border" />
 
+        {leading && <div className="shrink-0" style={noDrag}>{leading}</div>}
         {headerTitleEdit.isEditing ? (
           <div className="flex min-w-0 flex-1 items-center gap-1" style={noDrag}>
             <input

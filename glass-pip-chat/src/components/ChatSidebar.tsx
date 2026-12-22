@@ -17,6 +17,8 @@ import { cn } from '@/lib/utils';
 import type { Chat } from '@/types/chat';
 import { AGENT_LABEL, type AgentProvider, type AgentSessionSummary } from '@/types/agent';
 import { EngineDot, EngineTag } from '@/components/EngineTag';
+import { LiveDot } from '@/components/robot/RobotLive';
+import type { RobotFeedInfo } from '../../electron/robotWatch/feed';
 
 interface ChatSidebarProps {
   chats: Chat[];
@@ -52,6 +54,9 @@ interface ChatSidebarProps {
   onOpenAgentSession?: (session: AgentSessionSummary) => void;
   /** Title + transcript search; defaults to the desktop window's chat index */
   onSearchChats?: SearchChats;
+  /** Robot runs that are live right now */
+  liveRobots?: RobotFeedInfo[];
+  onOpenRobot?: (id: string) => void;
 }
 
 type Entry =
@@ -72,13 +77,16 @@ export function recentEntries(entries: Entry[], unreadKeys: ReadonlySet<string>)
   return [...entries,...missing].sort((a,b)=>b.updatedAt-a.updatedAt || identity(a).localeCompare(identity(b)));
 }
 
+type ChatEngine = AgentProvider | 'robot' | 'unassigned';
+const chatEngine = (chat: Chat): ChatEngine => chat.robot ? 'robot' : chat.agent?.provider ?? 'unassigned';
+
 interface ProjectGroup {
   key: string;
   name: string;
   path?: string;
   entries: Entry[];
   updatedAt: number;
-  provider: AgentProvider | 'unassigned';
+  provider: ChatEngine;
 }
 
 const NO_FOLDER = '__none__';
@@ -87,7 +95,7 @@ const VIEW_KEY = 'ally-sidebar-view';
 const RECENT_LIMIT = 40;
 type SidebarView = 'chats' | 'folders';
 const ROWS_BEFORE_MORE = 6;
-const PROVIDER_TAG: Record<AgentProvider | 'unassigned', string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok', unassigned: 'No engine' };
+const PROVIDER_TAG: Record<ChatEngine, string> = { robot: 'Robot', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok', unassigned: 'No engine' };
 /** Codex chats on the Vercel API are labelled so they are never mistaken for plan chats. */
 const tag = (provider: keyof typeof PROVIDER_TAG, api?: boolean) => api && provider === 'codex' ? 'Codex · API' : PROVIDER_TAG[provider];
 
@@ -123,7 +131,7 @@ export function groupByProject(chats: Chat[], sessions: AgentSessionSummary[], h
   const add = (cwd: string | undefined, entry: Entry, provider: ProjectGroup['provider']) => {
     const key = `${provider}:${cwd ? folderKey(cwd) : NO_FOLDER}`;
     const home = cwd && homeCwd && folderKey(cwd) === folderKey(homeCwd);
-    const group = groups.get(key) ?? { key, provider, name: home ? 'Home' : cwd ? folderName(cwd) : 'No working folder', path: cwd, entries: [], updatedAt: 0 };
+    const group = groups.get(key) ?? { key, provider, name: provider === 'robot' ? 'Runs' : home ? 'Home' : cwd ? folderName(cwd) : 'No working folder', path: cwd, entries: [], updatedAt: 0 };
     group.entries.push(entry);
     group.updatedAt = Math.max(group.updatedAt, entry.updatedAt);
     groups.set(key, group);
@@ -132,7 +140,7 @@ export function groupByProject(chats: Chat[], sessions: AgentSessionSummary[], h
   for (const saved of chats) {
     const native = sessions.find(s => s.provider === saved.agent?.provider && (s.id === saved.agent?.sessionId || s.id === saved.agent?.originalSessionId));
     const chat = native?.createdAt ? { ...saved, createdAt: native.createdAt } : saved;
-    add(chat.agent?.cwd, { kind: 'chat', chat, updatedAt: Math.max(chat.updatedAt, native?.updatedAt ?? 0) }, chat.agent?.provider ?? 'unassigned');
+    add(chat.agent?.cwd, { kind: 'chat', chat, updatedAt: Math.max(chat.updatedAt, native?.updatedAt ?? 0) }, chatEngine(chat));
   }
   for (const session of sessions) {
     if (!linked.has(`${session.provider}:${session.id}`) && !(session.originalSessionId && linked.has(`${session.provider}:${session.originalSessionId}`))) add(session.cwd, { kind: 'session', session, updatedAt: session.updatedAt }, session.provider);
@@ -242,7 +250,7 @@ function ChatRow({
         onClick={onSelect}
         onDoubleClick={() => setEditing(true)}
         className="min-w-0 flex-1 truncate py-1.5 pl-2.5 pr-1 text-left text-[13px]"
-        title={`${chat.title}\n${PROVIDER_TAG[chat.agent?.provider ?? 'unassigned']}${chat.agent?.originalSessionId ? '\nContinues an original Codex chat; original history retained.' : ''}`}
+        title={`${chat.title}\n${PROVIDER_TAG[chatEngine(chat)]}${chat.agent?.originalSessionId ? '\nContinues an original Codex chat; original history retained.' : ''}`}
       >
         <span className="block truncate">{chat.title || 'Untitled'}</span>
         {workingStatus && <span role="status" className="mt-0.5 flex items-center gap-1 text-[10px] text-foreground/70"><LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin" /><span className="truncate">{workingStatus}</span></span>}
@@ -250,7 +258,7 @@ function ChatRow({
       {unread && !workingStatus && <UnreadDot />}
       {!workingStatus && active && onResume && <button type="button" onClick={onResume} aria-label={`Resume ${chat.title || 'Untitled'}`} title="Resume response" className="mr-1 grid size-7 shrink-0 place-items-center rounded-full border border-white/15 bg-white/5 text-foreground/80 hover:bg-white/15"><Play aria-hidden="true" className="size-3" /></button>}
       {workingStatus && onStop && <button type="button" onClick={onStop} aria-label={`Stop ${chat.title || 'Untitled'}`} title="Stop response" className="mr-1 grid size-7 shrink-0 place-items-center rounded-full border border-white/15 bg-white/5 text-foreground/70 hover:bg-white/15 hover:text-foreground"><Square aria-hidden="true" className="size-2.5" fill="currentColor" /></button>}
-      {!workingStatus && <EngineTag provider={chat.agent?.provider} label={tag(chat.agent?.provider ?? 'unassigned', chat.agent?.api)} className="mr-2 group-hover/row:hidden" />}
+      {!workingStatus && <EngineTag provider={chatEngine(chat)} label={tag(chatEngine(chat), chat.agent?.api)} className="mr-2 group-hover/row:hidden" />}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
@@ -308,6 +316,8 @@ export default function ChatSidebar({
   onCallChief,
   chiefActive = false,
   callDevice,
+  liveRobots = [],
+  onOpenRobot,
 }: ChatSidebarProps) {
   const { keys: unreadKeys, hidden } = useDiscoveryReadStates(chats.flatMap(c => [c.agent?.sessionId, c.agent?.originalSessionId].filter(Boolean).map(id => `${c.agent!.provider}:${id}`)));
   const visibleChats = useMemo(() => chats.filter(c => !c.agent || ![c.agent.sessionId, c.agent.originalSessionId].some(id => id && hidden.has(`${c.agent!.provider}:${id}`))), [chats, hidden]);
@@ -451,6 +461,12 @@ export default function ChatSidebar({
               {(['chats', 'folders'] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => chooseView(v)}
                 className={cn('rounded-md py-1 font-medium transition-colors', view === v ? 'bg-white/[0.12] text-foreground' : 'text-foreground/55 hover:text-foreground')}>{v === 'chats' ? 'Chats' : 'By folder'}</button>)}
             </div>}
+            {liveRobots.length > 0 && <section aria-label="Live robots" className="pb-2">
+              <h2 className="px-2.5 pb-1 pt-2 text-xs font-medium text-foreground/50">Live robots</h2>
+              {liveRobots.map(run => <button key={run.id} type="button" onClick={() => onOpenRobot?.(run.id)} aria-current={chats.some(c => c.id === activeChat && c.robot?.id === run.id) ? 'true' : undefined}
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-white/[0.05] aria-[current]:bg-white/[0.09]">
+                <LiveDot /><span className="min-w-0"><span className="block truncate text-[13px] text-foreground/85">{run.title}</span>{run.machine && <span className="block truncate text-[10px] text-foreground/40">{run.machine}</span>}</span></button>)}
+            </section>}
             {(running.length > 0 || runningError) && <section aria-label="Running chats" className="pb-2">
               <h2 className="px-2.5 pb-1 pt-2 text-xs font-medium text-foreground/50">Running</h2>
               {running.map(entry => quickRow(entry, true))}
@@ -478,7 +494,7 @@ export default function ChatSidebar({
                   {(index === 0 || groups[index - 1].provider !== group.provider) && (
                     <div className="px-2.5 pb-1 pt-4">
                       <h2 className="flex items-center gap-2 text-[17px] font-semibold tracking-tight text-foreground/90"><EngineDot provider={group.provider} className="size-2" />{group.provider === 'unassigned' ? 'Ally' : PROVIDER_TAG[group.provider]}</h2>
-                      <p className="mt-0.5 text-[10px] text-foreground/40" title="Grouped by where the agent works, independently of saved Codex projects">{group.provider === 'unassigned' ? 'Choose an engine to start' : 'Working folders'}</p>
+                      <p className="mt-0.5 text-[10px] text-foreground/40" title="Grouped by where the agent works, independently of saved Codex projects">{group.provider === 'unassigned' ? 'Choose an engine to start' : group.provider === 'robot' ? 'Recorded runs you have watched' : 'Working folders'}</p>
                     </div>
                   )}
                   <button

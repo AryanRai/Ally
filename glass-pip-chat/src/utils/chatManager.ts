@@ -3,7 +3,7 @@ import { Chat, Message, ChatState } from '../types/chat';
 
 const CHAT_STORAGE_KEY = 'glass_pip_chats';
 const SELECTION_KEY = 'ally-active-chat';
-type SavedSelection = Pick<Chat, 'id' | 'title' | 'agent' | 'createdAt' | 'updatedAt'>;
+type SavedSelection = Pick<Chat, 'id' | 'title' | 'agent' | 'robot' | 'createdAt' | 'updatedAt'>;
 
 /** Keep reported usage and interrupted output omitted by app-server history. */
 function retainUsage(previous: Message[], incoming: Message[]): Message[] {
@@ -109,7 +109,7 @@ export class ChatManager {
       else {
         // History may not have fit in storage. Keep the exact local ID (and draft
         // key) available; normal read-only sync hydrates the linked session later.
-        state.chats.push({ id: selected.id, title: selected.title, agent,
+        state.chats.push({ id: selected.id, title: selected.title, agent, robot: selected.robot,
           createdAt: Number.isFinite(selected.createdAt) ? selected.createdAt : 0,
           updatedAt: Number.isFinite(selected.updatedAt) ? selected.updatedAt : 0, messages: [] });
         state.activeChat = selected.id;
@@ -121,7 +121,7 @@ export class ChatManager {
   private saveSelection(): void {
     try {
       const chat = this.getActiveChat();
-      const selected: SavedSelection | null = chat && { id: chat.id, title: chat.title, agent: chat.agent, createdAt: chat.createdAt, updatedAt: chat.updatedAt };
+      const selected: SavedSelection | null = chat && { id: chat.id, title: chat.title, agent: chat.agent, robot: chat.robot, createdAt: chat.createdAt, updatedAt: chat.updatedAt };
       localStorage.setItem(SELECTION_KEY, JSON.stringify(selected));
     } catch (error) { this.recoverStorage(error); console.error('Failed to save selected chat:', error); }
   }
@@ -431,6 +431,26 @@ export class ChatManager {
     this.state.activeChat = chat.id;
     this.saveState();
     return chat;
+  }
+
+  /** Open the chat for a robot run, making it the first time. */
+  openRobotRun(robot: NonNullable<Chat['robot']>, title: string): Chat {
+    const existing = this.state.chats.find(c => c.robot?.id === robot.id);
+    if (!existing) {
+      // The same search can be recorded more than once
+      const same = this.state.chats.filter(c => c.robot && (c.title === title || c.title.startsWith(`${title} (`))).length;
+      const chat = this.createNewChat(same ? `${title} (${same + 1})` : title);
+      chat.robot = robot;
+      this.touch(chat);
+      this.saveState();
+      return chat;
+    }
+    this.selectionRestored = false;
+    existing.updatedAt = Date.now();
+    this.touch(existing);
+    this.state.activeChat = existing.id;
+    this.saveState();
+    return existing;
   }
 
   /** Refresh a linked transcript without changing selection, drafts or its local title. */

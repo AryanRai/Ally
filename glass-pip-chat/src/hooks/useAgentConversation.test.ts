@@ -47,6 +47,18 @@ describe('failed desktop sends', () => {
     expect(manager.getChatById(chat.id)?.sendFailure).toBeUndefined();
     expect(agent.runTurn).toHaveBeenCalledTimes(2);
   });
+  it('never starts an agent in a robot chat, and keeps what was said', async () => {
+    localStorage.clear();
+    (ChatManager as unknown as { instance?: ChatManager }).instance = undefined;
+    const manager = ChatManager.getInstance();
+    const chat = manager.openRobotRun({ id: 'stove', robot: 'G1', source: 'replay' }, 'Find the stove');
+    const { result } = renderHook(() => useAgentConversation({ chats: useChats(), robotMode: false }));
+    let sent: any;
+    await act(async () => { sent = await result.current.send('what did you see', 'speech'); });
+    expect(sent.error).toMatch(/only watch/);
+    expect(agent.runTurn).not.toHaveBeenCalled();
+    expect(manager.getChatById(chat.id)).toMatchObject({ messages: [], sendFailure: { text: 'what did you see' } });
+  });
   it('adds guidance to the running chat without starting or stopping another turn', async () => {
     localStorage.clear();
     (ChatManager as unknown as { instance?: ChatManager }).instance = undefined;

@@ -22,9 +22,11 @@ interface CollapsedHeaderProps {
   decisions?: ChatInteractionCardProps['request'][];
   onAnswerDecision?: ChatInteractionCardProps['onAnswer'];
   meetingControls?: React.ReactNode;
-  /** The robot being watched, always visible under the pill */
-  robotStrip?: React.ReactNode;
+  /** This chat is a robot run: `title` replaces the input and `view` replaces the conversation */
+  robotRun?: { title: React.ReactNode; view: React.ReactNode };
   menuControls?: React.ReactNode;
+  /** Something that just started elsewhere, right under the pill */
+  notice?: React.ReactNode;
   drawingControls?: React.ReactNode;
   heightConstrained?: boolean;
   screenAutoAttach?: boolean;
@@ -100,8 +102,9 @@ export default function CollapsedHeader({
   decisions,
   onAnswerDecision,
   meetingControls,
-  robotStrip,
+  robotRun,
   menuControls,
+  notice,
   drawingControls,
   heightConstrained,
   screenAutoAttach,
@@ -214,7 +217,7 @@ export default function CollapsedHeader({
           <AgentPresence size={36} mood={mood} sensing={sensing} robotStatus={robotStatus} pulse={pulse} forceRobot={hovering && !isTyping} />
         </button>
 
-        <form
+        {robotRun ? <div className="flex min-w-0 flex-1 items-center gap-2" style={noDrag}>{robotRun.title}</div> : <form
           onSubmit={e => {
             e.preventDefault();
             if (quickInput.trim()) onSend(quickInput, true, 'queue');
@@ -252,7 +255,7 @@ export default function CollapsedHeader({
           >
             <ArrowUp className="size-3.5" />
           </button>
-        </form>
+        </form>}
 
         <div className="flex shrink-0 items-center" style={noDrag}>
           <OutputMuteButton />
@@ -276,7 +279,8 @@ export default function CollapsedHeader({
         </div>
       </div>
 
-      {robotStrip}
+      {notice}
+      {robotRun?.view}
 
       {/* Hover extras: the controls the pill doesn't need all the time */}
       <AnimatePresence initial={false}>
@@ -290,7 +294,7 @@ export default function CollapsedHeader({
             style={noDrag}
           >
             <div className="flex flex-wrap items-center gap-1 px-2 pb-1.5">
-              {extraItems.map(item => (
+              {extraItems.filter(item => !robotRun || item.id === 'size').map(item => (
                 <button
                   key={item.id}
                   type="button"
@@ -306,7 +310,7 @@ export default function CollapsedHeader({
                   {item.dot && <span className="size-1 animate-pulse rounded-full bg-foreground" />}
                 </button>
               ))}
-              <div className="ml-auto">
+              {!robotRun && <div className="ml-auto">
                 <UnifiedModelSelector
                   platform={platform}
                   theme={theme}
@@ -317,7 +321,7 @@ export default function CollapsedHeader({
                   compact
                   windowSize="S"
                 />
-              </div>
+              </div>}
             </div>
           </motion.div>
         )}
@@ -325,10 +329,10 @@ export default function CollapsedHeader({
 
       {/* Keep setup state mounted while the overflow menu is closed. */}
       {menuControls && <div hidden={!extras} style={{ ...noDrag, display: extras ? undefined : 'none' }}>{menuControls}</div>}
-      {extras && <div style={noDrag}><CollapsedChatPreview messages={messages.filter(message => message.id !== latestUser?.id && message.id !== latestReply?.id)} decisions={decisions} onAnswer={onAnswerDecision} onPreviewToggle={onPreviewToggle} /></div>}
+      {extras && !robotRun && <div style={noDrag}><CollapsedChatPreview messages={messages.filter(message => message.id !== latestUser?.id && message.id !== latestReply?.id)} decisions={decisions} onAnswer={onAnswerDecision} onPreviewToggle={onPreviewToggle} /></div>}
 
       {/* Current turn stays below the pill, including after completion. */}
-      <div className="space-y-1.5 px-2 pb-1.5" style={noDrag}>
+      {!robotRun && <div className="space-y-1.5 px-2 pb-1.5" style={noDrag}>
         {chatTitle && <button type="button" onClick={onCollapseToggle} title={chatTitle} className="block w-full truncate text-left text-[10px] text-foreground/45 hover:text-foreground/75">{chatTitle}</button>}
         {currentQuestion ? <CompactUserMessage key={liveResponseId} content={currentQuestion} /> : latestUser && <CompactUserMessage key={latestUser.id} content={latestUser.content} images={latestUser.metadata?.images ?? (latestUser.metadata?.image ? [latestUser.metadata.image] : undefined)} />}
         <CollapsedResponsePreview
@@ -344,20 +348,20 @@ export default function CollapsedHeader({
         />
         {isTyping && stopDisabledReason && <p className="text-[10px] text-foreground/45">{stopDisabledReason}</p>}
         {sendFailure && <p role="alert" className="text-xs text-amber-200">{sendFailure}</p>}
-      </div>
+      </div>}
 
       <div className="flex flex-wrap items-center gap-1 px-2 pb-1" style={noDrag}>
-        {drawingControls}
+        {!robotRun && <>{drawingControls}
         <button type="button" aria-pressed={!!screenAutoAttach} title="Attach a fresh screen to each question · no continuous recording" onClick={onScreenAutoAttachToggle} className="h-6 rounded-md px-1.5 text-[10px] text-foreground/55 hover:bg-white/5">Screen{screenAutoAttach ? ' · auto' : ''}</button>
         <button type="button" aria-pressed={contextToggleEnabled} onClick={onClipboardAutoAttachToggle} title="Toggle clipboard auto-attach" className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] text-foreground/55 hover:bg-white/5"><Clipboard className="size-3" />Clipboard{contextToggleEnabled ? ' · auto' : ''}</button>
-        {hasClipboard && showContext && <button type="button" aria-label="Preview clipboard" aria-expanded={contextExpanded} onClick={() => onContextExpandedChange?.(!contextExpanded)} className="h-6 px-1 text-foreground/45"><ChevronDown className="size-3" /></button>}
+        {hasClipboard && showContext && <button type="button" aria-label="Preview clipboard" aria-expanded={contextExpanded} onClick={() => onContextExpandedChange?.(!contextExpanded)} className="h-6 px-1 text-foreground/45"><ChevronDown className="size-3" /></button>}</>}
         <PillAgentMonitor compact onOpen={onOpenAgent} />
       </div>
 
       {meetingControls && <div style={noDrag}>{meetingControls}</div>}
 
       {/* Clipboard context, when shown */}
-      {hasClipboard && showContext && contextExpanded && (
+      {!robotRun && hasClipboard && showContext && contextExpanded && (
         <div className="px-2 pb-1.5" style={noDrag}>
           <div className="overflow-hidden rounded-lg border border-white/10">
             <button
