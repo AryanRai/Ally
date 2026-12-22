@@ -67,8 +67,10 @@ export default function RobotView({ watch, onClose }: { watch: RobotWatch; onClo
   if (!feed || !view) return null;
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-2.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-      <div className="flex items-center gap-2 text-xs">
-        <GlassIconButton onClick={onClose} aria-label="Back to chat"><RobotIcon name="back" /></GlassIconButton>
+      <div className="flex items-center gap-2 text-xs" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
+        <div style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+          <GlassIconButton onClick={onClose} aria-label="Back to chat"><RobotIcon name="back" /></GlassIconButton>
+        </div>
         <h2 className="min-w-0 flex-1 truncate text-sm">{feed.robot} · {feed.title}</h2>
         <span className="rounded bg-white/8 px-1.5 py-0.5 text-[10px] text-foreground/60">{feed.source === 'live' ? 'Live' : 'Replay'}</span>
       </div>

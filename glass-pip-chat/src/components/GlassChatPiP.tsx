@@ -539,7 +539,8 @@ export default function GlassChatPiP() {
               'relative z-10 flex min-h-[44px] cursor-grab items-center gap-2 border-b border-border bg-black/20 px-2.5 py-2 active:cursor-grabbing',
               state.collapsed && 'flex-col items-stretch gap-2 border-b-0 pb-3'
             )}
-            style={{ WebkitAppRegion: state.collapsed ? 'no-drag' : 'drag', userSelect: 'none' } as React.CSSProperties}
+            // Drag strips ignore z-index: under the robot view this one would swallow clicks on its back button
+            style={{ WebkitAppRegion: state.collapsed ? 'no-drag' : robotOpen && robotWatch.feed ? undefined : 'drag', userSelect: 'none' } as React.CSSProperties}
             title={state.collapsed ? '' : 'Drag to move window'}
           >
             {state.collapsed ? (
