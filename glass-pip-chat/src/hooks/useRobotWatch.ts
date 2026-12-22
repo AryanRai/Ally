@@ -4,6 +4,7 @@ import { viewAt, type RobotFeed, type RobotFeedInfo, type RobotView } from '../.
 const TICK_MS = 200;
 const FOLLOW_MS = 1000;
 const FIND_MS = 4000;
+const LIST_MS = 60_000;
 export const ROBOT_SPEEDS = [1, 2, 4];
 
 export interface RobotWatch {
@@ -28,7 +29,10 @@ export interface RobotWatch {
   liveIssue: string;
   refresh(): Promise<unknown>;
   chooseFolder(): Promise<unknown>;
-  /** False when it could not be opened; `issue` says why */
+  /** Why the last run could not be opened, until dismissed or another opens */
+  openIssue: string;
+  dismissIssue(): void;
+  /** False when it could not be opened; `openIssue` says why */
   open(id: string, play?: boolean): Promise<boolean>;
   /** The open run right now, for code that runs after an await */
   latest(): RobotFeed | undefined;
@@ -43,7 +47,7 @@ export interface RobotWatch {
 /** One shared playback clock, so the small and large windows always show the same moment. */
 export function useRobotWatch(): RobotWatch {
   const api = window.pip?.robotWatch;
-  const [listing, setListing] = useState<{ folder: string; feeds: RobotFeedInfo[] }>({ folder: '', feeds: [] });
+  const [listing, setListing] = useState<{ folder: string; feeds: RobotFeedInfo[]; issue?: string }>({ folder: '', feeds: [] });
   const [issue, setIssue] = useState('');
   const [loading, setLoading] = useState<string>();
   const [feed, setFeed] = useState<RobotFeed>();
@@ -58,7 +62,7 @@ export function useRobotWatch(): RobotWatch {
   const shown = useRef<number>(undefined);
   const opened = useRef<RobotFeed>(undefined);
 
-  const accept = useCallback((next: { folder: string; feeds: RobotFeedInfo[]; issue?: string }) => { setListing(next); setIssue(next.issue ?? ''); }, []);
+  const accept = useCallback((next: { folder: string; feeds: RobotFeedInfo[]; issue?: string }) => { setListing(next); setIssue(''); }, []);
   const attempt = useCallback(async (what: string, run: () => Promise<void>) => {
     setLoading(what);
     try { await run(); return true; } catch (error) { setIssue((error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '')); return false; }
@@ -108,6 +112,17 @@ export function useRobotWatch(): RobotWatch {
     return () => { over = true; clearInterval(timer); };
   }, [api]);
 
+  // The sidebar lists every run, so keep the list current: on start, when a run starts or ends, and now and then
+  const liveIds = found.runs.map(run => run.id).join();
+  useEffect(() => {
+    if (!api) return;
+    let over = false;
+    const look = () => { if (!document.hidden) void api.list().then(next => { if (!over) setListing(next); }).catch(() => {}); };
+    look();
+    const timer = setInterval(look, LIST_MS);
+    return () => { over = true; clearInterval(timer); };
+  }, [api, liveIds]);
+
   const duration = feed?.duration ?? 0;
   const streaming = feed?.source === 'live' && !feed.ended;
   const id = feed?.id;
@@ -153,7 +168,7 @@ export function useRobotWatch(): RobotWatch {
 
   const view = useMemo(() => feed && viewAt(feed, now), [feed, now]);
   return {
-    available: !!api, ...listing, issue, loading, feed, view, now, playing, speed, videoUrl, pictureUrl, streaming, live: found.runs, liveIssue: found.issue, refresh, chooseFolder, open, latest, pause,
+    available: !!api, ...listing, issue: issue || listing.issue || '', openIssue: issue, dismissIssue: () => setIssue(''), loading, feed, view, now, playing, speed, videoUrl, pictureUrl, streaming, live: found.runs, liveIssue: found.issue, refresh, chooseFolder, open, latest, pause,
     follow: () => { if (streaming) setPlaying(true); },
     toggle: () => { if (!playing && now >= duration && !streaming) setNow(0); setPlaying(!playing); },
     seek: t => { if (streaming) setPlaying(t >= duration - 0.5); setNow(Math.max(0, Math.min(duration, t))); },

@@ -50,9 +50,7 @@ Press `Ctrl+Shift+Space` to circle part of the screen. In this example, the ques
 
 ### Freefall on Windows
 
-Type or dictate a task in the chat box, open **Freefall**, then choose **Preview steps** or **Live control**. Both ask before sharing your display with Gemini. Preview shows the proposed actions. Live control can click and type. Press **Esc twice** to stop. See [setup, privacy and chat tools](docs/freefall.md).
-
-<img src="docs/assets/screenshots/freefall.png" alt="Freefall above the Ally chat composer with Gemini 3.8 Flash selected and Preview steps and Live control available" width="660" />
+Open **Ally · Chief of Staff** › **Now**, type a task under **Freefall**, then choose **Show me the steps** or **Do it for me…**. You can also just ask Ally. Both ask before sharing your display with Gemini. Preview shows the proposed actions. Live control can click and type. Press **Esc twice** to stop. See [setup, privacy and chat tools](docs/freefall.md).
 
 ### Meeting mode
 

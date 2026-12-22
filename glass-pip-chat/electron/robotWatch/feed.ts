@@ -47,6 +47,8 @@ export interface RobotFeedInfo {
   live?: boolean;
   /** A live run that said it was finished */
   ended?: boolean;
+  /** When its file last changed */
+  updatedAt?: number;
 }
 
 export interface RobotRows { events: RobotEvent[]; poses: RobotPose[]; end?: { ok?: boolean }; last: number }

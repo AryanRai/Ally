@@ -19,7 +19,7 @@ export interface LiveCallBrain {
   /** Handles server events it owns (tool calls); true when consumed. */
   handle(event: any, send: (message: unknown) => void): boolean;
   /** A call is live; the brain may push messages (context updates) until the returned detach runs. */
-  join(send: (message: unknown) => void, device: CallPeer['device']): () => void;
+  join(send: (message: unknown) => void, device: CallPeer['device'], quiet?: boolean): () => void;
   /** Conversation lines for the Chief's thread: streamed transcription fragments, or a whole typed line. */
   transcript?(role: 'user' | 'chief', text: string, via: 'voice' | 'text'): void;
   turnComplete?(): void;
@@ -37,6 +37,8 @@ export interface CallPeer {
   /** 24 kHz 16-bit mono PCM from the model. Returns false when the peer fell behind. */
   sendAudio(pcm: Buffer): boolean;
   close(): void;
+  /** Typed, not spoken: no device shows it as a call */
+  quiet?: boolean;
 }
 export interface CallHandle {
   /** 16 kHz 16-bit mono PCM from the user's microphone. */
@@ -61,8 +63,8 @@ const RESUME_MS = 2 * 60 * 60_000;
 const listeners = new Set<(state: { active: boolean; device?: CallPeer['device'] }) => void>();
 /** Desktop UI and notifications follow which device holds the call. */
 export function onCallState(listener: (state: { active: boolean; device?: CallPeer['device'] }) => void) { listeners.add(listener); return () => listeners.delete(listener); }
-export const activeCallDevice = () => current?.peer.device;
-const emitState = () => { for (const l of listeners) l({ active: !!current, device: current?.peer.device }); };
+export const activeCallDevice = () => current?.peer.quiet ? undefined : current?.peer.device;
+const emitState = () => { const peer = current?.peer.quiet ? undefined : current?.peer; for (const l of listeners) l({ active: !!peer, device: peer?.device }); };
 
 const MISSING_LIVE_KEY = 'Gemini 4 Live requires a Gemini API key on the Ally PC. Set GEMINI_API_KEY for the billed AI Studio project and restart Ally.';
 const LIVE_PREPAY_ERROR = 'Gemini 4 Live is blocked because the AI Studio prepaid balance is depleted. Add prepaid credits to the billing account for this Gemini API key.';
@@ -133,7 +135,7 @@ export function startLiveCall(peer: CallPeer, open: () => Promise<Upstream> = de
           }
           if (event.sessionResumptionUpdate?.resumable && event.sessionResumptionUpdate.newHandle) resumption = { handle: String(event.sessionResumptionUpdate.newHandle), at: Date.now() };
           if (event.setupComplete) {
-            ready = true; clearTimeout(setupTimer); leave = mind?.join(upstreamSend, peer.device);
+            ready = true; clearTimeout(setupTimer); leave = mind?.join(upstreamSend, peer.device, peer.quiet);
             peer.sendEvent({ type: 'ready', sampleRate: 24000, model: connection.model.split('/').pop(), chief: !!mind, ...(mind?.callId ? { callId: mind.callId } : {}) });
           }
           if (mind?.handle(event, upstreamSend)) return;

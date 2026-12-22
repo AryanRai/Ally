@@ -18,6 +18,7 @@ import type { Chat } from '@/types/chat';
 import { AGENT_LABEL, type AgentProvider, type AgentSessionSummary } from '@/types/agent';
 import { EngineDot, EngineTag } from '@/components/EngineTag';
 import { LiveDot } from '@/components/robot/RobotLive';
+import { Spinner } from '@/components/ui/spinner';
 import type { RobotFeedInfo } from '../../electron/robotWatch/feed';
 
 interface ChatSidebarProps {
@@ -54,26 +55,30 @@ interface ChatSidebarProps {
   onOpenAgentSession?: (session: AgentSessionSummary) => void;
   /** Title + transcript search; defaults to the desktop window's chat index */
   onSearchChats?: SearchChats;
-  /** Robot runs that are live right now */
+  /** Robot runs, listed like the other engines' sessions; live ones also count as running */
+  robotRuns?: RobotFeedInfo[];
   liveRobots?: RobotFeedInfo[];
   onOpenRobot?: (id: string) => void;
+  /** The run being opened */
+  openingRobot?: string;
 }
 
 type Entry =
   | { kind: 'chat'; chat: Chat; updatedAt: number }
-  | { kind: 'session'; session: AgentSessionSummary; updatedAt: number };
+  | { kind: 'session'; session: AgentSessionSummary; updatedAt: number }
+  | { kind: 'robot'; run: RobotFeedInfo; updatedAt: number };
 
 /** Every unread session remains reachable, even outside the loaded history page. */
 export function recentEntries(entries: Entry[], unreadKeys: ReadonlySet<string>): Entry[] {
   const keys=(entry: Entry) => entry.kind==='session'
     ? [entry.session.id,entry.session.originalSessionId].filter(Boolean).map(id=>`${entry.session.provider}:${id}`)
-    : entry.chat.agent ? [entry.chat.agent.sessionId,entry.chat.agent.originalSessionId].filter(Boolean).map(id=>`${entry.chat.agent!.provider}:${id}`) : [];
+    : entry.kind==='chat' && entry.chat.agent ? [entry.chat.agent.sessionId,entry.chat.agent.originalSessionId].filter(Boolean).map(id=>`${entry.chat.agent!.provider}:${id}`) : [];
   const known=new Set(entries.flatMap(keys));
   const missing: Entry[]=[...unreadKeys].filter(key=>!known.has(key)).flatMap(key=>{
     const match=/^(codex|claude|antigravity|grok):([\w.-]+)$/.exec(key);
     return match ? [{kind:'session' as const,session:{provider:match[1] as AgentProvider,id:match[2],title:'Unread conversation',updatedAt:0},updatedAt:0}] : [];
   });
-  const identity = (entry: Entry) => entry.kind === 'chat' ? entry.chat.id : `${entry.session.provider}:${entry.session.id}`;
+  const identity = (entry: Entry) => entry.kind === 'chat' ? entry.chat.id : entry.kind === 'robot' ? `robot:${entry.run.id}` : `${entry.session.provider}:${entry.session.id}`;
   return [...entries,...missing].sort((a,b)=>b.updatedAt-a.updatedAt || identity(a).localeCompare(identity(b)));
 }
 
@@ -126,7 +131,7 @@ export function dateBuckets(entries: Entry[], now = Date.now()): { label: string
  * Working folders within separate engine sections, newest first. A linked
  * session (including its migration alias) appears once as its Ally chat.
  */
-export function groupByProject(chats: Chat[], sessions: AgentSessionSummary[], homeCwd?: string): ProjectGroup[] {
+export function groupByProject(chats: Chat[], sessions: AgentSessionSummary[], homeCwd?: string, robotRuns: RobotFeedInfo[] = []): ProjectGroup[] {
   const groups = new Map<string, ProjectGroup>();
   const add = (cwd: string | undefined, entry: Entry, provider: ProjectGroup['provider']) => {
     const key = `${provider}:${cwd ? folderKey(cwd) : NO_FOLDER}`;
@@ -145,6 +150,8 @@ export function groupByProject(chats: Chat[], sessions: AgentSessionSummary[], h
   for (const session of sessions) {
     if (!linked.has(`${session.provider}:${session.id}`) && !(session.originalSessionId && linked.has(`${session.provider}:${session.originalSessionId}`))) add(session.cwd, { kind: 'session', session, updatedAt: session.updatedAt }, session.provider);
   }
+  const opened = new Set(chats.map(c => c.robot?.id));
+  for (const run of robotRuns) if (!opened.has(run.id)) add(undefined, { kind: 'robot', run, updatedAt: run.updatedAt ?? 0 }, 'robot');
   for (const g of groups.values()) g.entries.sort((a, b) => b.updatedAt - a.updatedAt);
   return [...groups.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.updatedAt - a.updatedAt);
 }
@@ -162,6 +169,17 @@ function SessionRow({ session, onOpen, unread = false, active = false }: { sessi
       <span className="min-w-0 flex-1 truncate py-1.5 pl-2.5 pr-1 text-[13px]">{session.title}</span>
       {unread && <UnreadDot />}
       <EngineTag provider={session.provider} label={tag(session.provider, session.api)} className="mr-2" />
+    </button>
+  );
+}
+
+/** A robot run that is not a chat yet; clicking opens it as one. */
+function RobotRow({ run, opening, onOpen }: { run: RobotFeedInfo; opening: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} title={`${run.title}\n${run.robot} robot run · click to watch`} className="flex w-full items-center rounded-lg text-left text-foreground/75 transition-colors hover:bg-white/[0.06] hover:text-foreground">
+      <span className="min-w-0 flex-1 truncate py-1.5 pl-2.5 pr-1 text-[13px]">{run.title}</span>
+      {opening ? <Spinner aria-label="Loading" className="size-3.5 shrink-0 text-teal-200" /> : run.live && <LiveDot />}
+      <EngineTag provider="robot" label={PROVIDER_TAG.robot} className="ml-1 mr-2" />
     </button>
   );
 }
@@ -316,19 +334,29 @@ export default function ChatSidebar({
   onCallChief,
   chiefActive = false,
   callDevice,
+  robotRuns = [],
   liveRobots = [],
   onOpenRobot,
+  openingRobot,
 }: ChatSidebarProps) {
   const { keys: unreadKeys, hidden } = useDiscoveryReadStates(chats.flatMap(c => [c.agent?.sessionId, c.agent?.originalSessionId].filter(Boolean).map(id => `${c.agent!.provider}:${id}`)));
   const visibleChats = useMemo(() => chats.filter(c => !c.agent || ![c.agent.sessionId, c.agent.originalSessionId].some(id => id && hidden.has(`${c.agent!.provider}:${id}`))), [chats, hidden]);
   const chatUnread = (chat: Chat) => !!chat.agent && [chat.agent.sessionId, chat.agent.originalSessionId].some(id => id && unreadKeys.has(`${chat.agent!.provider}:${id}`));
-  const entryUnread = (entry: Entry) => entry.kind === 'chat' ? chatUnread(entry.chat) : unreadKeys.has(`${entry.session.provider}:${entry.session.id}`);
+  const entryUnread = (entry: Entry) => entry.kind === 'robot' ? false : entry.kind === 'chat' ? chatUnread(entry.chat) : unreadKeys.has(`${entry.session.provider}:${entry.session.id}`);
   const visibleExternal = useMemo(() => externalSessions.filter(s => ![s.id, s.originalSessionId].some(id => id && hidden.has(`${s.provider}:${id}`))), [externalSessions, hidden]);
   const visibleRunning = runningSessions.filter(s => ![s.id, s.originalSessionId].some(id => id && hidden.has(`${s.provider}:${id}`)));
-  const groups = useMemo(() => groupByProject(visibleChats, visibleExternal, homeCwd), [visibleChats, visibleExternal, homeCwd]);
+  const groups = useMemo(() => groupByProject(visibleChats, visibleExternal, homeCwd, robotRuns), [visibleChats, visibleExternal, homeCwd, robotRuns]);
   const running = runningEntries(visibleChats, visibleRunning, runningChatId);
   const recent = recentEntries(groups.flatMap(g => g.entries),unreadKeys);
+  const robotQuickRow = (run: RobotFeedInfo) => {
+    const active = chats.some(c => c.id === activeChat && c.robot?.id === run.id);
+    return <button key={`robot:${run.id}`} type="button" aria-current={active ? 'true' : undefined} onClick={() => onOpenRobot?.(run.id)} className={cn('flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-white/[0.05]', active && 'bg-white/[0.09]')}>
+      <span className="mt-1 grid size-3 shrink-0 place-items-center"><LiveDot /></span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-[13px] text-foreground/85">{run.title}</span><span className="flex min-w-0 items-center gap-1.5 truncate text-[10px] text-foreground/40"><EngineDot provider="robot" />{PROVIDER_TAG.robot} · live{run.machine ? ` · ${run.machine}` : ''}</span></span>
+    </button>;
+  };
   const quickRow = (entry: Entry, live: boolean) => {
+    if (entry.kind === 'robot') return robotQuickRow(entry.run);
     const item = entry.kind === 'chat' ? entry.chat : entry.session;
     const provider = entry.kind === 'chat' ? entry.chat.agent?.provider : entry.session.provider;
     const cwd = entry.kind === 'chat' ? entry.chat.agent?.cwd : entry.session.cwd;
@@ -353,7 +381,7 @@ export default function ChatSidebar({
       onStop={onStop}
       onResume={onResume}
     />
-  ) : (
+  ) : entry.kind === 'robot' ? <RobotRow key={`robot:${entry.run.id}`} run={entry.run} opening={openingRobot === entry.run.id} onOpen={() => onOpenRobot?.(entry.run.id)} /> : (
     <SessionRow key={entry.session.provider + entry.session.id} unread={entryUnread(entry)}
       active={activeSession?.provider === entry.session.provider && activeSession.id === entry.session.id}
       session={entry.session} onOpen={() => onOpenAgentSession?.(entry.session)} />
@@ -461,14 +489,9 @@ export default function ChatSidebar({
               {(['chats', 'folders'] as const).map(v => <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => chooseView(v)}
                 className={cn('rounded-md py-1 font-medium transition-colors', view === v ? 'bg-white/[0.12] text-foreground' : 'text-foreground/55 hover:text-foreground')}>{v === 'chats' ? 'Chats' : 'By folder'}</button>)}
             </div>}
-            {liveRobots.length > 0 && <section aria-label="Live robots" className="pb-2">
-              <h2 className="px-2.5 pb-1 pt-2 text-xs font-medium text-foreground/50">Live robots</h2>
-              {liveRobots.map(run => <button key={run.id} type="button" onClick={() => onOpenRobot?.(run.id)} aria-current={chats.some(c => c.id === activeChat && c.robot?.id === run.id) ? 'true' : undefined}
-                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left hover:bg-white/[0.05] aria-[current]:bg-white/[0.09]">
-                <LiveDot /><span className="min-w-0"><span className="block truncate text-[13px] text-foreground/85">{run.title}</span>{run.machine && <span className="block truncate text-[10px] text-foreground/40">{run.machine}</span>}</span></button>)}
-            </section>}
-            {(running.length > 0 || runningError) && <section aria-label="Running chats" className="pb-2">
+            {(running.length > 0 || liveRobots.length > 0 || runningError) && <section aria-label="Running chats" className="pb-2">
               <h2 className="px-2.5 pb-1 pt-2 text-xs font-medium text-foreground/50">Running</h2>
+              {liveRobots.map(robotQuickRow)}
               {running.map(entry => quickRow(entry, true))}
               {runningError && <p className="px-2.5 py-2 text-[11px] text-foreground/40">{runningError}</p>}
             </section>}
@@ -494,13 +517,13 @@ export default function ChatSidebar({
                   {(index === 0 || groups[index - 1].provider !== group.provider) && (
                     <div className="px-2.5 pb-1 pt-4">
                       <h2 className="flex items-center gap-2 text-[17px] font-semibold tracking-tight text-foreground/90"><EngineDot provider={group.provider} className="size-2" />{group.provider === 'unassigned' ? 'Ally' : PROVIDER_TAG[group.provider]}</h2>
-                      <p className="mt-0.5 text-[10px] text-foreground/40" title="Grouped by where the agent works, independently of saved Codex projects">{group.provider === 'unassigned' ? 'Choose an engine to start' : group.provider === 'robot' ? 'Recorded runs you have watched' : 'Working folders'}</p>
+                      <p className="mt-0.5 text-[10px] text-foreground/40" title="Grouped by where the agent works, independently of saved Codex projects">{group.provider === 'unassigned' ? 'Choose an engine to start' : group.provider === 'robot' ? 'Live and recorded runs' : 'Working folders'}</p>
                     </div>
                   )}
                   <button
                     type="button"
                     onClick={() => toggleGroup(group.key)}
-                    title={group.path ? `Working folder: ${group.path}` : 'Chats without a working folder'}
+                    title={group.provider === 'robot' ? 'Robot runs' : group.path ? `Working folder: ${group.path}` : 'Chats without a working folder'}
                     className="group/proj flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-foreground/80 transition-colors hover:bg-white/[0.05]"
                   >
                     <Folder className="size-4 shrink-0 text-foreground/50 group-hover/proj:hidden" />
@@ -510,7 +533,7 @@ export default function ChatSidebar({
                   {!closed && (
                     <div className="ml-[18px] border-l border-border pl-1.5">
                       {shown.map(entry =>
-                        entry.kind === 'chat' ? (
+                        entry.kind === 'robot' ? entryRow(entry) : entry.kind === 'chat' ? (
                           <ChatRow
                             key={entry.chat.id}
                             chat={entry.chat}

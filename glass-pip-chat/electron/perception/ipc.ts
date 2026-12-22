@@ -25,6 +25,9 @@ export function perceptionContext(ms = 30_000): string {
   return engine?.status().session ? engine.contextText(ms) : '';
 }
 
+/** The one meeting on this PC, for the Chief of Staff. */
+export const meetingEngine = () => engine;
+
 /**
  * getDisplayMedia in Ally returns the primary screen plus system audio
  * (WASAPI loopback on Windows), so perception can hear meetings and videos.

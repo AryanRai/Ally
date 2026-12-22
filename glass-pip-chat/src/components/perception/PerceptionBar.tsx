@@ -6,11 +6,15 @@ import type { CaptureToggles } from '@/types/perception';
 import CollapsedMeetingControls from '../chat/CollapsedMeetingControls';
 import { cn } from '@/lib/utils';
 
-/** The same meeting surface in the pill and chat; capture owns its original chat. */
-export default function PerceptionBar({ perception, chat, onOpenSession }: {
+/**
+ * The Chief of Staff's page starts meetings; every chat shows the running one, so capture is never out of sight.
+ * Capture owns its original chat.
+ */
+export default function PerceptionBar({ perception, chat, onOpenSession, onlyRunning = false }: {
   perception: PerceptionState;
   chat?: Chat | null;
   onOpenSession: () => void;
+  onlyRunning?: boolean;
 }) {
   const [setup, setSetup] = useState(false);
   const [capture, setCapture] = useState<CaptureToggles>({ microphone: false, systemAudio: true, screen: true });
@@ -25,6 +29,8 @@ export default function PerceptionBar({ perception, chat, onOpenSession }: {
       <p className="border-t border-white/10 px-3 pt-2 text-[11px] text-foreground/55">Meeting stays in <button className="underline hover:text-foreground" onClick={onOpenSession}>{session.title}</button></p>}
     <CollapsedMeetingControls perception={perception} onOpenSetup={() => setSetup(true)} onOpenSession={onOpenSession} />
   </>;
+
+  if (onlyRunning) return null;
 
   const start = async () => {
     if (starting.current || !chat?.agent?.sessionId) return;

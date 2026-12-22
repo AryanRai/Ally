@@ -46,7 +46,7 @@ interface ChatInputProps {
   /** Ally is seeing or hearing: the orb morphs into the robot */
   sensing?: boolean;
   robotStatus?: RobotStatus;
-  /** Voice: the orb toggles it, like Mary's live-mode orb */
+  /** The orb: starts and stops talking to Ally */
   voice: {
     enabled: boolean;
     listening: boolean;
@@ -313,8 +313,8 @@ export default function ChatInput({
                 type="button"
                 onClick={voice.onToggle}
                 className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-transform hover:scale-110 active:scale-95"
-                title={voice.enabled ? 'Voice on · click to stop listening' : 'Talk to Ally'}
-                aria-label={voice.enabled ? 'Stop voice' : 'Start voice'}
+                title={voice.enabled ? 'Stop talking' : 'Talk to Ally'}
+                aria-label={voice.enabled ? 'Stop talking' : 'Talk to Ally'}
                 aria-pressed={voice.enabled}
               >
                 <AgentPresence size={26} mood={mood} sensing={sensing || voice.listening} robotStatus={robotStatus} />

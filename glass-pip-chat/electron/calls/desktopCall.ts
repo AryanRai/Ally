@@ -2,7 +2,8 @@
 // screen JPEG frames) over IPC; the main process holds the Gemini Live session like it does for the
 // phone, so handoff between desktop, phone and watch keeps one conversation.
 import { ipcMain, type BrowserWindow } from 'electron';
-import { onCallState, startLiveCall, type CallHandle } from '../watch/liveCallSocket.js';
+import { activeCallDevice, onCallState, startLiveCall, type CallHandle } from '../watch/liveCallSocket.js';
+import { TypedCall } from './typedCall.js';
 
 export function registerDesktopCall(getWindow: () => BrowserWindow | null) {
   let call: CallHandle | undefined;
@@ -27,6 +28,13 @@ export function registerDesktopCall(getWindow: () => BrowserWindow | null) {
     });
     call = handle;
     return true;
+  });
+  const typed = new TypedCall(startLiveCall, event => toRenderer('call:typed', event));
+  ipcMain.handle('call:text', (event, line: unknown) => {
+    if (!fromAlly(event)) throw Error('Messages to Ally start from Ally.');
+    const device = activeCallDevice();
+    if (device && device !== 'desktop') throw Error(`You are on a call with Ally on your ${device}. Type there, or end that call first.`);
+    if (call) call.text(String(line)); else typed.send(line);
   });
   ipcMain.handle('call:end', event => { if (fromAlly(event)) { call?.end(); call = undefined; } });
   ipcMain.on('call:audio', (event, bytes: unknown) => {

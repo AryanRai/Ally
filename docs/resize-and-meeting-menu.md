@@ -1,5 +1,7 @@
 # Resize work and collapsed Meeting placement
 
+> Since 22 December 2026 meetings start on Ally's Chief of Staff page, and chats and the pill show only a running one. See [Chief of Staff](chief-of-staff.md).
+
 Meeting mode now lives inside the collapsed pill's three-dot More controls menu. Its component remains mounted while hidden, retaining setup toggles, pending requests, errors and the current meeting session. Queue, tutor, Agents and expanded-view meeting controls keep their existing placement and behaviour. Closing the menu never stops capture.
 
 Native window resize and move events previously synchronously rewrote window-bounds.json for every event. Persistence now coalesces the burst until 150 ms after the last event and reads the final geometry then; hide/quit flush pending state. Native resize requests retain their existing size animation, constraints and screen-edge correction, while avoiding redundant repositioning, duplicate delayed completion callbacks and repeat logging. Unchanged sizes acknowledge completion immediately. Destroyed windows are checked before delayed work.

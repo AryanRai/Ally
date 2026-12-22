@@ -3,11 +3,16 @@ import { Phone, Video, X, Trash2, Clock, LoaderCircle, Hand } from 'lucide-react
 import AgentPresence from '@/components/glow/AgentPresence';
 import { cn } from '@/lib/utils';
 import { EngineDot } from '@/components/EngineTag';
+import { LiveDot } from '@/components/robot/RobotLive';
+import { clock } from '@/components/robot/RobotSteps';
+import type { RobotFeedInfo } from '../../../electron/robotWatch/feed';
+import ChiefChat from './ChiefChat';
+import ChiefFreefall from './ChiefFreefall';
 
 type ChiefState = NonNullable<Awaited<ReturnType<NonNullable<NonNullable<typeof window.pip>['chief']>['state']>>>;
-type Tab = 'now' | 'memory' | 'soul' | 'checks' | 'settings';
+type Tab = 'chat' | 'now' | 'memory' | 'soul' | 'checks' | 'settings';
 const TABS: { id: Tab; label: string }[] = [
-  { id: 'now', label: 'Now' }, { id: 'memory', label: 'Memory' }, { id: 'soul', label: 'Soul' }, { id: 'checks', label: 'Checks' }, { id: 'settings', label: 'Settings' },
+  { id: 'chat', label: 'Chat' }, { id: 'now', label: 'Now' }, { id: 'memory', label: 'Memory' }, { id: 'soul', label: 'Soul' }, { id: 'checks', label: 'Checks' }, { id: 'settings', label: 'Settings' },
 ];
 const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' };
 const DOT: Record<string, string> = { claude: 'bg-orange-300', codex: 'bg-sky-300', antigravity: 'bg-violet-300', grok: 'bg-zinc-300' };
@@ -39,15 +44,22 @@ function Toggle({ label, hint, value, onChange }: { label: string; hint: string;
 }
 
 /** Ally as your Chief of Staff: one place to see every agent, talk it through on a call, and tune it. */
-export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall }: {
+export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall, robots, talk, meeting, orbToChat, onOrbToChat }: {
   onClose: () => void;
   onCall: (video: boolean) => void;
   onOpenChat: (provider: string, id: string) => void;
   inCall?: boolean;
+  robots?: { runs: RobotFeedInfo[]; folder: string; issue: string; onOpen: (id: string) => void; onChooseFolder: () => void };
+  talk: { on: boolean; listening: boolean; toggle: () => void };
+  /** Meeting controls for the open chat */
+  meeting?: React.ReactNode;
+  /** The orb talks straight to the open chat instead of to Ally */
+  orbToChat?: boolean;
+  onOrbToChat?: (on: boolean) => void;
 }) {
   const api = window.pip?.chief;
   const [state, setState] = useState<ChiefState | null>(null);
-  const [tab, setTab] = useState<Tab>('now');
+  const [tab, setTab] = useState<Tab>('chat');
   const [memory, setMemory] = useState('');
   const [soul, setSoul] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -83,7 +95,9 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall }: {
           className={cn('rounded-full px-3 py-1 text-xs font-medium transition-colors', tab === t.id ? 'bg-white/12 text-foreground' : 'text-foreground/55 hover:text-foreground')}>{t.label}</button>)}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 scrollbar-thin">
+      {tab === 'chat' && api && <ChiefChat talk={talk} onOpenChat={open}
+        off={!state ? undefined : !state.settings.enabled ? 'Ally is switched off as Chief of Staff. Turn it on in Settings.' : !state.configured ? 'Messages use Gemini Live. Add a Google Cloud project in Settings › Voice, or set GEMINI_API_KEY on this PC.' : undefined} />}
+      <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4 scrollbar-thin', tab === 'chat' && api && 'hidden')}>
         {!api && <p className="text-sm text-foreground/50">The Chief of Staff runs in the Ally desktop app.</p>}
         {error && <p role="alert" className="mb-3 text-xs text-red-300">{error}</p>}
         {state && !state.configured && (
@@ -110,7 +124,22 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall }: {
               </button>
             ))}
           </Section>
-          <Section title="Recent" empty="Nothing yet. Start a call and ask Ally to delegate something.">
+          {robots && <Section title="Robots" empty="">
+            {robots.issue && <p role="alert" className="border-b border-white/6 px-3 py-2 text-xs text-amber-200">{robots.issue}</p>}
+            {robots.runs.slice(0, 4).map(run => (
+              <button key={run.id} type="button" onClick={() => robots.onOpen(run.id)} className="flex w-full items-center gap-2.5 border-b border-white/6 px-3 py-2.5 text-left hover:bg-white/[0.04]">
+                <span className="grid size-2 shrink-0 place-items-center">{run.live ? <LiveDot /> : <EngineDot provider="robot" />}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-[13px]">{run.title}</span><span className="block truncate text-xs text-foreground/45">{run.live ? `Live${run.machine ? ` · ${run.machine}` : ''}` : [run.ok === undefined ? '' : run.ok ? 'Passed' : 'Failed', clock(run.duration)].filter(Boolean).join(' · ')}</span></span>
+              </button>
+            ))}
+            <button type="button" onClick={robots.onChooseFolder} title={robots.folder} className="w-full px-3 py-2 text-left text-xs text-foreground/50 hover:bg-white/[0.04] hover:text-foreground">{robots.folder ? 'Change recordings folder' : 'Choose the folder with your robot recordings'}</button>
+          </Section>}
+          <section aria-label="On this PC" className="mb-5 space-y-2">
+            <h3 className="mb-1.5 px-1 text-xs font-medium text-foreground/50">On this PC</h3>
+            {meeting && <div className="overflow-hidden rounded-xl border border-white/8 bg-white/[0.03] px-1 [&>*]:border-t-0">{meeting}</div>}
+            <ChiefFreefall />
+          </section>
+          <Section title="Recent" empty="Nothing yet. Ask Ally to hand something over.">
             {state.ledger.slice().reverse().slice(0, 20).map((e, i) => (
               <div key={i} className="flex gap-3 border-b border-white/6 px-3 py-2 last:border-0">
                 <span className="w-16 shrink-0 text-xs tabular-nums text-foreground/40">{when(e.at)}</span>
@@ -147,7 +176,7 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall }: {
         </>}
 
         {state && tab === 'checks' && (
-          <Section title="Scheduled checks" empty="No checks scheduled. On a call, ask Ally to check on something later.">
+          <Section title="Scheduled checks" empty="No checks scheduled. Ask Ally to check on something later.">
             {state.checks.map(c => (
               <div key={c.id} className="flex items-start gap-2.5 border-b border-white/6 px-3 py-2.5 last:border-0">
                 <Clock className="mt-0.5 size-4 shrink-0 text-foreground/45" />
@@ -161,6 +190,7 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall }: {
         {state && tab === 'settings' && <>
           <Section title="Chief of Staff">
             <Toggle label="Use Ally as Chief of Staff on calls" hint="Off: calls are a plain voice assistant with no agent tools." value={state.settings.enabled} onChange={v => run(api?.setSettings({ enabled: v }))} />
+            {onOrbToChat && <Toggle label="The orb talks straight to the open chat" hint="Off: pressing the orb in a chat talks to Ally, who can pass things on to that chat." value={!!orbToChat} onChange={onOrbToChat} />}
             <Toggle label="Speak updates during calls" hint="Agents finishing or waiting on you are mentioned briefly." value={state.settings.speakUpdates} onChange={v => run(api?.setSettings({ speakUpdates: v }))} />
             <Toggle label="Proactive audio" hint="Ally may stay quiet when speech isn't meant for it." value={state.settings.proactiveAudio} onChange={v => run(api?.setSettings({ proactiveAudio: v }))} />
             <Toggle label="Proactive video" hint="While you share camera or screen, Ally may comment on what it sees." value={state.settings.video} onChange={v => run(api?.setSettings({ video: v }))} />

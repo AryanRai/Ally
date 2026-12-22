@@ -189,6 +189,8 @@ const pipAPI = {
   },
   chief: {
     state: () => ipcRenderer.invoke('chief:state'),
+    thread: () => ipcRenderer.invoke('chief:thread'),
+    canTalk: () => ipcRenderer.invoke('chief:canTalk'),
     setSoul: (text: string) => ipcRenderer.invoke('chief:setSoul', text),
     remember: (text: string) => ipcRenderer.invoke('chief:remember', text),
     forget: (id: string) => ipcRenderer.invoke('chief:forget', id),
@@ -205,6 +207,12 @@ const pipAPI = {
   call: {
     start: () => ipcRenderer.invoke('call:start'),
     end: () => ipcRenderer.invoke('call:end'),
+    text: (line: string) => ipcRenderer.invoke('call:text', line),
+    onTyped: (callback: (event: { type: string; [key: string]: unknown }) => void) => {
+      const handler = (_: unknown, event: { type: string }) => callback(event);
+      ipcRenderer.on('call:typed', handler);
+      return () => ipcRenderer.removeListener('call:typed', handler);
+    },
     audio: (pcm: Uint8Array) => ipcRenderer.send('call:audio', pcm),
     image: (jpeg: Uint8Array) => ipcRenderer.send('call:image', jpeg),
     onEvent: (callback: (event: { type: string; [key: string]: unknown }) => void) => {
@@ -322,6 +330,11 @@ const pipAPI = {
     live: () => ipcRenderer.invoke('robotWatch:live'),
     more: (id: string, offset: number) => ipcRenderer.invoke('robotWatch:more', id, offset),
     picture: (id: string, shown?: number) => ipcRenderer.invoke('robotWatch:picture', id, shown),
+    onShow: (callback: (id: string) => void) => {
+      const handler = (_: unknown, id: string) => callback(id);
+      ipcRenderer.on('robotWatch:show', handler);
+      return () => { ipcRenderer.removeListener('robotWatch:show', handler); };
+    },
   },
   // ally-chats MCP server: cross-chat find / read / forward for every agent
   freefall: process.platform === 'win32' ? {
