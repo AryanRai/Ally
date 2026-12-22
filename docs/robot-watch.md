@@ -1,23 +1,22 @@
-# Watch robot
+# Robot runs
 
-Shows what a robot is doing and why. Each run is its own chat: the camera on top, the robot's thinking and steps below. It plays recordings and follows live runs.
+Shows what a robot is doing and why. Each run is a chat in the sidebar, like Codex or Antigravity chats: the camera on top, the robot's thinking and steps below. It plays recordings and follows live runs.
 
 This is separate from Ally's robot mode, where Claude or Codex drives a robot. Here Ally only watches: nothing can be sent to the robot.
 
 ## Use
 
-1. Open the pill's extra controls (or the full chat) and choose **Watch robot**.
-2. Choose the folder with the recordings once. Ally remembers it.
-3. Pick a run. It opens as a chat and plays. The AI's current choice stays pinned while the robot's steps scroll. Click any step to jump there. The full window also shows the map.
-4. The back button returns to your last ordinary chat. The run stays in the chat list, marked **Robot**. Opening it after a restart shows the finished run; press play to watch it again.
+1. Open **Ally · Chief of Staff** › **Now** › **Robots** and choose the folder with the recordings once. Ally remembers it.
+2. Pick a run in the chat list, marked **Robot**, or ask Ally to show one. It plays. The AI's current choice stays pinned while the robot's steps scroll. Click any step to jump there. The full window also shows the map.
+3. The back button returns to your last ordinary chat. Opening a run after a restart shows it finished; press play to watch it again. Deleting a run from the list keeps its files.
 
-You cannot type in a robot chat yet, and voice or Circle to Ask will not start an agent in it. Asking the robot about a run is planned.
+You cannot type in a robot chat yet, and voice or Circle to Ask will not start an agent in it. Asking the robot about a run is planned. You can ask Ally about it now: it reads the run's text, never its pictures. That text goes to the model Ally talks with.
 
 `ALLY_ROBOT_FEEDS` overrides the folder.
 
 ## Live runs
 
-A run that is being written right now announces itself under the pill, in the full window and in the sidebar's **Live robots**. It never takes over the open chat. **Watch** opens it as a chat that follows the newest step. Dragging the slider back stops following; **Go to newest** resumes. Several runs can be live; each has its own chat.
+A run that is being written right now announces itself under the pill, in the full window and in the sidebar's **Running** section. It never takes over the open chat. **Watch** opens it as a chat that follows the newest step. Dragging the slider back stops following; **Go to newest** resumes. Several runs can be live; each has its own chat.
 
 Ally only looks at files in the recordings folder, so a run does not need Ally and is the same with or without it. When a run was not heard from for a minute it shows **No signal**, and it continues by itself if it comes back.
 

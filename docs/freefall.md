@@ -4,14 +4,14 @@ Ally uses [our fork](https://github.com/AryanRai/freefall) of [Freefall](https:/
 
 ## Try a preview
 
-1. Open an Ally desktop chat. Type a task or use Ally dictation to fill the draft. Try “Find the export menu and show me the steps.”
-2. Open **Freefall** above the composer. In compact mode, open the extra controls first. The draft stays in the chat box.
-3. Select a Gemini model and choose **Preview steps**. Review the task and screen-sharing notice on the PC. Cancel leaves capture off.
+1. Open **Ally · Chief of Staff** and choose **Now**. You can also ask Ally, typed or spoken, and skip to step 3.
+2. Under **On this PC**, type a task in the Freefall box. Try “Find the export menu and show me the steps.” Select a Gemini model and choose **Show me the steps**.
+3. Review the task and screen-sharing notice on the PC. Cancel leaves capture off.
 4. After approval, Freefall shares the display under the pointer with the selected model. Review the proposed steps in Ally. Preview does not send mouse or keyboard input.
 
-**Live control** requires a separate launch and approval. It can move the mouse, click and type. Close sensitive windows first. Freefall's safety gate can ask for an additional decision before an action. A declined or expired decision grants no permission. Press **Esc twice within one second** or select **Stop** in Ally to interrupt. The adapter limits each run to two minutes. Only one task can run at a time.
+**Do it for me…** (live control) requires a separate launch and approval. It can move the mouse, click and type. Close sensitive windows first. Freefall's safety gate can ask for an additional decision before an action. A declined or expired decision grants no permission. Press **Esc twice within one second** or select **Stop** in Ally to interrupt; Stop stays visible in every chat and in the pill while a task works. The adapter limits each run to two minutes. Only one task can run at a time.
 
-The integration uses the chat draft, without its attachments, and does not open a second microphone stream. Freefall stores its local task database and run logs under the desktop app's user data directory in `freefall`. On Windows this is typically `%APPDATA%\glass-pip-chat\freefall`. The model may see sensitive information anywhere on the selected display.
+The integration does not open a second microphone stream. Freefall stores its local task database and run logs under the desktop app's user data directory in `freefall`. On Windows this is typically `%APPDATA%\glass-pip-chat\freefall`. The model may see sensitive information anywhere on the selected display.
 
 ## Set up another checkout
 

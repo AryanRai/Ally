@@ -1,12 +1,13 @@
 // Wires the Chief of Staff into Ally: its store, tools over the real agent runner and approval
 // broker, the live call brain, proactive updates and renderer IPC. Without Gemini credentials the
 // calls simply fail to connect as before; text chat and local voice are unaffected.
-import { app, ipcMain, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ChiefStore } from './store.js';
 import { CallRecorder, ChiefThread, chiefThread, setChiefThread } from './thread.js';
+import { threadForDisplay } from './threadView.js';
 import { ChiefHeartbeat, type ChiefUpdate } from './heartbeat.js';
 import { ChiefToolCalls, chiefLiveSetup, contextUpdate, type ThinkingLevel } from './live.js';
 import { runChiefTool, type ChiefDeps } from './tools.js';
@@ -19,6 +20,9 @@ import { listRunningSessions, managedSessionRunId, sessionActivityText } from '.
 import { startAgentRun, steerAgentRun, stopAgentRun } from '../agent/runner.js';
 import { desktopInteraction } from '../agent/desktopApprovals.js';
 import type { AgentProvider } from '../agent/types.js';
+import { chatSelection } from '../agent/selection.js';
+import { meetingEngine } from '../perception/ipc.js';
+import { liveRobotRuns } from '../robotWatch/index.js';
 
 export interface ChiefSettings { enabled: boolean; proactiveAudio: boolean; thinking: ThinkingLevel; speakUpdates: boolean; video: boolean }
 const DEFAULTS: ChiefSettings = { enabled: true, proactiveAudio: true, thinking: 'MEDIUM', speakUpdates: true, video: false };
@@ -43,6 +47,27 @@ export function registerChief(getWindow: () => BrowserWindow | null) {
     allyTools: () => allyTools(),
     running: async () => (await listRunningSessions()).map(s => ({ ...s, activity: sessionActivityText(s.provider, s.id) })),
     pending: () => interactions.list(),
+    openChat: () => chatSelection.snapshot().selected,
+    robots: liveRobotRuns,
+    meeting: {
+      status: () => {
+        const meeting = meetingEngine()?.status().session;
+        return meeting && meeting.state !== 'stopped' ? { title: meeting.title, state: meeting.state, listening: Object.entries(meeting.capture).flatMap(([source, on]) => on ? [source] : []) } : null;
+      },
+      heard: minutes => meetingEngine()?.contextText(minutes * 60_000) ?? '',
+      start: async () => {
+        const chat = chatSelection.snapshot().selected, win = getWindow(), engine = meetingEngine();
+        if (!chat?.sessionId) throw Error('Notes go into the open chat. Ask the user to open a chat that already has a message.');
+        if (!engine || !win || win.isDestroyed()) throw Error('Open Ally first.');
+        win.show();
+        const { response } = await dialog.showMessageBox(win, { type: 'question', title: 'Ally · Meeting', message: 'Start listening to this meeting?', noLink: true,
+          detail: `Ally will listen to this PC's sound and look at the screen, and write notes in “${chat.title}”. The microphone stays off. You can pause or end it at any time.`, buttons: ['Cancel', 'Start'], cancelId: 0, defaultId: 0 });
+        if (response !== 1) throw Error('The user declined on the PC.');
+        await engine.start({ provider: chat.provider, sessionId: chat.sessionId, title: chat.title, cwd: chat.cwd, mode: 'meeting', capture: { systemAudio: true, screen: true, microphone: false } });
+        return chat.title;
+      },
+      set: async action => { await meetingEngine()?.[action](); },
+    },
     answer: (id, answer) => interactions.answer(id, answer, 'voice'),
     delegate: task => new Promise((resolve, reject) => {
       const cfg = config();
@@ -90,6 +115,8 @@ export function registerChief(getWindow: () => BrowserWindow | null) {
       return true;
     },
     notify: update => {
+      // Asked by typing, so there is no call to hear the answer on: it goes into the conversation
+      if (update.id.startsWith('delegate-done:')) thread.append({ id: randomUUID().slice(0, 12), at: Date.now(), kind: 'message', role: 'chief', text: update.text, via: 'text', callId: 'update' });
       const notice = { id: `chief:${update.id}`, chatId: update.chatId, title: 'Ally · Join call to talk it through', text: update.text };
       notifyReply({ ...notice, kind: 'attention', joinCall: true });
       inviteToCall(notice);
@@ -125,9 +152,10 @@ export function registerChief(getWindow: () => BrowserWindow | null) {
     return {
       setup: (model, voice) => chiefLiveSetup(deps, { model, voice, thinking: s.thinking, proactiveAudio: s.proactiveAudio, video: s.video }),
       handle: (event, send) => (tools ??= new ChiefToolCalls(deps, send)).handle(event),
-      join: (send, device) => {
-        calls.add(send); recorder = new CallRecorder(thread, device); store.log({ kind: 'call', text: 'call started' });
-        return () => { calls.delete(send); recorder?.end(); recorder = undefined; store.log({ kind: 'call', text: 'call ended' }); };
+      join: (send, device, quiet) => {
+        const log = (text: string) => { if (!quiet) store.log({ kind: 'call', text }); };
+        calls.add(send); recorder = new CallRecorder(thread, device); log('call started');
+        return () => { calls.delete(send); recorder?.end(); recorder = undefined; log('call ended'); };
       },
       get callId() { return recorder?.callId; },
       transcript: (role, text, via) => recorder?.add(role, text, via),
@@ -139,10 +167,13 @@ export function registerChief(getWindow: () => BrowserWindow | null) {
     const win = getWindow();
     if (!win || event.sender !== win.webContents) throw Error('Chief settings must come from Ally.');
   };
+  const configured = () => !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) || !!speechSettings().project;
   const state = async () => ({ settings: settings(), soul: store.soul(), memories: store.memories(), checks: store.checks(), ledger: store.ledger(40), inCall: calls.size > 0,
     running: await deps.running().catch(() => []), waiting: interactions.list().map(r => ({ id: r.id, chatId: r.chatId, title: r.title, kind: r.kind })),
-    configured: !!(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) || !!speechSettings().project });
+    configured: configured() });
   ipcMain.handle('chief:state', event => { mainOnly(event); return state(); });
+  ipcMain.handle('chief:thread', event => { mainOnly(event); return threadForDisplay(); });
+  ipcMain.handle('chief:canTalk', event => { mainOnly(event); return settings().enabled && configured(); });
   ipcMain.handle('chief:setSoul', (event, text: string) => { mainOnly(event); store.setSoul(text); return state(); });
   ipcMain.handle('chief:remember', (event, text: string) => { mainOnly(event); store.remember(text); return state(); });
   ipcMain.handle('chief:forget', (event, id: string) => { mainOnly(event); store.forget(String(id)); return state(); });

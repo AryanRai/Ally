@@ -5,7 +5,12 @@ import { RobotIcon } from './RobotIcon';
 export const LiveDot = () => <span aria-hidden="true" className="relative grid size-2 shrink-0 place-items-center"><span className="absolute size-2 animate-ping rounded-full bg-teal-300/50" /><span className="size-1.5 rounded-full bg-teal-300" /></span>;
 
 /** Says that a robot run has started somewhere. It never takes over the chat the user is in. */
-export default function RobotLive({ runs, onOpen, onDismiss }: { runs: RobotFeedInfo[]; onOpen: (id: string) => void; onDismiss: () => void }) {
+export default function RobotLive({ runs, issue, onOpen, onDismiss, onDismissIssue }: { runs: RobotFeedInfo[]; issue?: string; onOpen: (id: string) => void; onDismiss: () => void; onDismissIssue?: () => void }) {
+  if (issue) return (
+    <div role="alert" className="mx-2 mb-1.5 mt-1 flex items-center gap-2 rounded-xl border border-amber-300/20 bg-amber-300/8 py-1.5 pl-2.5 pr-2 text-xs text-amber-100" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+      <span className="min-w-0 flex-1">{issue}</span><button type="button" onClick={onDismissIssue} className="shrink-0 underline">Dismiss</button>
+    </div>
+  );
   if (!runs.length) return null;
   const [run] = runs;
   return (

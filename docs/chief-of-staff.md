@@ -1,8 +1,16 @@
 # Ally Chief of Staff
 
-One always-on voice orchestrator that knows what every agent is doing, delegates in the background, and talks it through with you on a live call from the PC, phone or watch.
+One place for everything Ally does itself: it knows what every agent and robot is doing, hands work over in the background, takes meeting notes and works this PC's screen. Type to it, or talk to it on a live call from the PC, phone or watch.
 
 Agents still do the work. The Chief holds no tool-calling loop of its own: Gemini Live calls a small set of functions that route to Ally's existing Claude Code, Codex, phone-control, Antigravity and Grok chats.
+
+## On the PC
+
+- **Chat** is the first tab of Ally's page. It is the same conversation the phone shows. A typed message opens a quiet live session (`electron/calls/typedCall.ts`): no microphone, no sound, and no device shows a call. It closes after a minute without activity. During a call on the PC, typed messages go into that call; during a call on another device, Ally asks you to type there.
+- **Now** lists what waits on you, working agents, robots, meetings and [Freefall](freefall.md).
+- **The orb** beside the message box, and **Talk** in the pill, start and end a call with Ally. Ally knows which chat is open, so "tell this chat to…" works. Settings has a switch to make the orb dictate into the open chat instead; it also does that when calls are not set up.
+- **Meetings** start on the Now tab and write into the chat that was open. While one runs, its controls stay visible in every chat and in the pill. Ally can also start one when asked, after you confirm on the PC, with the microphone off.
+- Typing and calls both use Gemini Live, so both use Gemini credit.
 
 ## Pieces
 
@@ -26,7 +34,9 @@ Agents still do the work. The Chief holds no tool-calling loop of its own: Gemin
 
 ## Tools (Gemini functions)
 
-- `agents_status` and `pending_requests`: inspect sessions.
+- `agents_status` and `pending_requests`: inspect sessions. The status includes the open chat and live robots.
+- `meeting`: status and the last minutes of it, start (confirmed on the PC), pause, resume, stop.
+- `robot_runs`, `robot_details`, `robot_show`: see [robot runs](robot-watch.md). `freefall_*`: see [Freefall](freefall.md).
 - `delegate_task`: spawn a new background chat. `ally_send_to_chat` resumes an existing one.
 - `steer_chat` (steer or queue) and `stop_chat` (only when asked).
 - `answer_request`: verbal answers, low risk only.

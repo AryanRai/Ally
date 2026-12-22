@@ -75,7 +75,8 @@ function Map({ feed: whole, view }: { feed: RobotFeed; view: View }) {
  */
 export default function RobotView({ watch, ready, compact, onPicked, notice }: { watch: RobotWatch; ready: boolean; compact?: boolean; onPicked: () => void; notice?: string }) {
   const { feed, view } = watch;
-  const picker = <RobotPicker watch={watch} label="Other runs" onStarted={onPicked} />;
+  // The large window has them in the sidebar
+  const picker = compact && <RobotPicker watch={watch} label="Other runs" onStarted={onPicked} />;
   const noDrag = { WebkitAppRegion: 'no-drag' } as React.CSSProperties;
   if (!ready || !feed || !view) {
     return (

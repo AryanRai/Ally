@@ -18,6 +18,10 @@ describe('Meeting in the selected Ally chat', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Start meeting' })));
     expect(p.api!.start).toHaveBeenCalledExactlyOnceWith({ provider: 'codex', sessionId: 'exact-a', title: 'Design review', cwd: '/project', mode: 'meeting', capture: { systemAudio: true, microphone: false, screen: false } });
   });
+  it('shows nothing in a chat until a meeting runs', () => {
+    const { container } = render(<PerceptionBar onlyRunning perception={fixture()} chat={chat} onOpenSession={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
+  });
   it('requires an established chat and at least one selected source', () => {
     const p = fixture(); const { rerender } = render(<PerceptionBar perception={p} chat={{ ...chat, agent: { provider: 'claude' } }} onOpenSession={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Meeting' }));

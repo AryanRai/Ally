@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { ArrowUp, ChevronDown, Clipboard, GripVertical, Lasso, Maximize2, MoreHorizontal, Play, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { Sparkles, ArrowUp, ChevronDown, Clipboard, GripVertical, Lasso, Maximize2, MoreHorizontal, Play, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Message, Segment } from '@/types/chat';
 import AgentPresence from '@/components/glow/AgentPresence';
@@ -25,6 +25,8 @@ interface CollapsedHeaderProps {
   /** This chat is a robot run: `title` replaces the input and `view` replaces the conversation */
   robotRun?: { title: React.ReactNode; view: React.ReactNode };
   menuControls?: React.ReactNode;
+  /** Opens the Chief of Staff in the full window */
+  onOpenChief?: () => void;
   /** Something that just started elsewhere, right under the pill */
   notice?: React.ReactNode;
   drawingControls?: React.ReactNode;
@@ -154,6 +156,7 @@ export default function CollapsedHeader({
   robotStatus,
   pulse,
   onExtrasChange,
+  onOpenChief,
 }: CollapsedHeaderProps) {
   const [extras, setExtras] = useState(false);
   const [hovering, setHovering] = useState(false);
@@ -186,10 +189,11 @@ export default function CollapsedHeader({
     {
       id: 'voice',
       icon: voiceModeEnabled ? <Volume2 /> : <VolumeX />,
-      label: 'Voice',
+      label: 'Talk',
       active: voiceModeEnabled,
       onClick: onVoiceModeToggle,
     },
+    ...(onOpenChief ? [{ id: 'chief', icon: <Sparkles />, label: 'Ally', onClick: onOpenChief }] : []),
     { id: 'circle', icon: <Lasso />, label: 'Circle', onClick: () => window.pip?.circle.start() },
     { id: 'clipboard', icon: <Clipboard />, label: 'Clipboard', active: showContext && hasClipboard, dot: hasClipboard, onClick: onContextToggle },
     { id: 'size', icon: <Square />, label: `Size ${size}`, disabled: isResizing, onClick: onSizeChange },

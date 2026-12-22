@@ -88,6 +88,21 @@ describe('Chief tools', () => {
     expect(d.store.ledger().map(e => e.kind)).toEqual(['delegate', 'steer', 'stop']);
     expect((await runChiefTool(d, 'delegate_task', { provider: 'gpt', prompt: 'x' })).output.error).toMatch(/provider/);
   });
+  it('knows the open chat, the robots and the meeting', async () => {
+    const set = vi.fn(async () => {}), start = vi.fn(async () => 'Notes');
+    let meeting: any = null;
+    const d = deps({ openChat: () => ({ chatId: 'x', provider: 'codex', sessionId: 'abc12345', title: 'Build', permission: 'edit' }), robots: async () => [{ id: 'r1', title: 'House search', machine: 'vm-1' } as any],
+      meeting: { status: () => meeting, heard: minutes => `${minutes} min of talk`, start, set } });
+    expect((await runChiefTool(d, 'agents_status')).output).toMatchObject({ openChat: { chatId: 'codex:abc12345', title: 'Build' }, robots: [{ id: 'r1', title: 'House search' }] });
+    expect((await runChiefTool(d, 'meeting', { action: 'status' })).output).toEqual({ meeting: null });
+    expect((await runChiefTool(d, 'meeting', { action: 'stop' })).output.error).toMatch(/No meeting/);
+    meeting = { title: 'Notes', state: 'running', listening: ['screen'] };
+    expect((await runChiefTool(d, 'meeting', { action: 'status', minutes: 99 })).output.recent).toBe('10 min of talk');
+    await runChiefTool(d, 'meeting', { action: 'pause' });
+    expect(set).toHaveBeenCalledWith('pause');
+    start.mockRejectedValueOnce(Error('The user declined on the PC.'));
+    expect((await runChiefTool(d, 'meeting', { action: 'start' })).output.error).toMatch(/declined/);
+  });
   it('answers questions by voice but never approves', async () => {
     const d = deps();
     expect((await runChiefTool(d, 'answer_request', { id: 'a1', action: 'accept' })).output).toMatchObject({ answered: false, needsDeviceConfirmation: true });

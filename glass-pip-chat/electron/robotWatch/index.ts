@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { parseFeed, parseHeader, parseRows, type RobotFeedInfo, type RobotMore } from './feed.js';
 import { startFeeder } from './feeder.js';
+import { registerRobotTools } from './tools.js';
 
 const SUFFIX = '.robot.jsonl';
 const MAX_FEED = 20 * 1024 * 1024;
@@ -11,6 +12,10 @@ const MAX_LISTED = 200;
 /** A live run writes at least every 15 s; after this long it has stopped or lost its connection */
 const SILENT_MS = 60_000;
 
+/** Robots that are running right now, for the Chief of Staff's status. */
+let liveRuns: () => Promise<RobotFeedInfo[]> = async () => [];
+export const liveRobotRuns = () => liveRuns().catch(() => []);
+
 /** First line, last lines and age: enough to list a run without reading all of it. */
 async function glance(file: string) {
   const handle = await fs.open(file);
@@ -18,9 +23,9 @@ async function glance(file: string) {
     const { size, mtimeMs } = await handle.stat();
     const read = async (at: number) => { const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096), 0, 4096, at); return buffer.toString('utf8', 0, bytesRead).split('\n'); };
     const info = parseHeader((await read(0))[0]);
-    if (info.source !== 'live') return info;
+    if (info.source !== 'live') return { ...info, updatedAt: mtimeMs };
     const { end, last } = parseRows((await read(Math.max(0, size - 4096))).slice(size > 4096 ? 1 : 0));
-    return { ...info, ok: end?.ok, duration: last, ended: !!end, live: !end && Date.now() - mtimeMs < SILENT_MS };
+    return { ...info, updatedAt: mtimeMs, ok: end?.ok, duration: last, ended: !!end, live: !end && Date.now() - mtimeMs < SILENT_MS };
   } finally { await handle.close(); }
 }
 
@@ -43,7 +48,7 @@ export async function readFeed(folder: string, id: unknown) {
   const file = await feedFile(folder, id);
   if ((await fs.stat(file)).size > MAX_FEED) throw Error('That recording is too large to open.');
   const [info, content] = [await glance(file), await fs.readFile(file, 'utf8')];
-  return { ...parseFeed(content), id: id as string, live: info.live, ended: info.ended, offset: Buffer.byteLength(content.slice(0, content.lastIndexOf('\n') + 1)) };
+  return { ...parseFeed(content), id: id as string, live: info.live, ended: info.ended, updatedAt: info.updatedAt, offset: Buffer.byteLength(content.slice(0, content.lastIndexOf('\n') + 1)) };
 }
 
 /** What a live run wrote after `offset`, whole lines only. */
@@ -76,7 +81,7 @@ export async function readVideo(folder: string, id: unknown): Promise<Uint8Array
   return size && size <= MAX_VIDEO ? new Uint8Array(await fs.readFile(file)) : null;
 }
 
-/** Recordings stay on this PC: they go to the desktop window only, never to a chat, phone, watch or provider. */
+/** Pictures and videos stay on this PC and go to the desktop window only. The Chief of Staff can read the text of a run. */
 export function registerRobotWatch(getWindow: () => BrowserWindow | null): void {
   const saved = () => path.join(app.getPath('userData'), 'robot-watch.json');
   const settings = async (): Promise<{ folder?: unknown; feeder?: unknown }> => { try { return JSON.parse(await fs.readFile(saved(), 'utf8')) ?? {}; } catch { return {}; } };
@@ -102,6 +107,12 @@ export function registerRobotWatch(getWindow: () => BrowserWindow | null): void 
   };
   const chosen = async () => { const current = await folder(); if (!current) throw Error('Choose a recordings folder first.'); return current; };
   handle('robotWatch:list', list);
+  liveRuns = async () => (await listFeeds(await chosen(), true)).filter(run => run.live);
+  registerRobotTools({
+    list: async () => (await list()).feeds,
+    read: async id => readFeed(await chosen(), id),
+    show: id => { const win = getWindow(); if (!win || win.isDestroyed()) throw Error('Open Ally first.'); win.show(); win.webContents.send('robotWatch:show', id); },
+  });
   handle('robotWatch:live', async () => {
     const current = await folder();
     return { runs: current ? (await listFeeds(current, true).catch(() => [])).filter(run => run.live) : [], issue: feederIssue };

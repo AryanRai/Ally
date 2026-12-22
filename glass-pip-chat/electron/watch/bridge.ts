@@ -28,7 +28,7 @@ import { WatchConversations, chatSummary } from './conversations.js';
 import { routeAssistant } from './assistantRouting.js';
 import { executionDestinationOffer, requirePcExecution } from './executionDestination.js';
 import { loadPerceptionSettings } from '../perception/settings.js';
-import { isManagedSessionRunning, listRunningSessions, listSessionActivity, sessionActivityText } from '../agent/runningSessions.js';
+import { listRunningSessions, listSessionActivity, sessionActivityText } from '../agent/runningSessions.js';
 import { assistantActivity, type AssistantActivityRow } from './assistantActivity.js';
 import { listCodexChats, loadCodexChat, repairCodexDeviceTitle } from '../agent/codexHistory.js';
 import { listAgentSessionsAsync, loadAgentSessionAsync } from '../agent/sessions.js';
@@ -36,7 +36,7 @@ import { startWatchTransport, type WatchTransportConfig } from './transport.js';
 import { startCloudTunnel, type CloudTunnelConfig } from './cloudTunnel.js';
 import { WatchApprovals, watchPermission } from './approvals.js';
 import { attachLiveCallSocket, activeCallDevice } from './liveCallSocket.js';
-import { chiefThread } from '../chief/thread.js';
+import { threadForDisplay } from '../chief/threadView.js';
 import { liveKitConfig, liveKitToken } from '../calls/livekitToken.js';
 import { attachSpeechSocket } from './speechSocket.js';
 import { transcribeAudioRequest } from './transcription.js';
@@ -542,9 +542,7 @@ export function startWatchBridge(getConfig: () => AgentConfig): (() => void) | u
       if (req.method === 'GET' && url.pathname === '/v1/chief/thread') {
         const before = Number(url.searchParams.get('before')) || Infinity;
         const limit = Number(url.searchParams.get('limit')) || 200;
-        // A delegated task Ally no longer runs (e.g. after a restart) never wrote its end; show it as stopped.
-        const entries = (chiefThread()?.read(limit, before) ?? []).map(e => e.kind === 'task' && e.state === 'running' && Date.now() - e.at > 15_000
-          && !isManagedSessionRunning(e.chatId.slice(0, e.chatId.indexOf(':')) as AgentProvider, e.chatId.slice(e.chatId.indexOf(':') + 1)) ? { ...e, state: 'stopped' as const } : e);
+        const entries = threadForDisplay(limit, before);
         send(res, 200, { entries, inCall: activeCallDevice() ?? null }); return;
       }
       if (req.method === 'GET' && url.pathname === '/v1/greeting') {

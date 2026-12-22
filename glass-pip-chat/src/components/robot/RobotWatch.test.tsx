@@ -1,11 +1,11 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChats } from '@/hooks/useChats';
 import { useRobotChats } from '@/hooks/useRobotChats';
 import { useRobotWatch } from '@/hooks/useRobotWatch';
 import { ChatManager } from '@/utils/chatManager';
 import RobotLive from './RobotLive';
-import RobotPicker from './RobotPicker';
+import ChatSidebar from '../ChatSidebar';
 import RobotView from './RobotView';
 
 const original = window.pip;
@@ -17,7 +17,7 @@ const feed = {
     { t: 9, by: 'test', kind: 'result', text: 'Test result: passed.', ok: true },
   ],
 };
-/** The same wiring as the app: a robot chat shows the run, any other chat offers the picker. */
+/** The same wiring as the app: runs are rows in the chat list, and a robot chat shows its run. */
 function Harness() {
   const watch = useRobotWatch();
   const chats = useChats();
@@ -25,32 +25,36 @@ function Harness() {
   return <>
     <h1>{chats.activeChat?.title}</h1>
     <button onClick={robot.leave}>Leave</button>
-    {chats.chats.map(c => <button key={c.id} onClick={() => chats.select(c.id)}>Chat: {c.title}</button>)}
-    <RobotLive runs={robot.waiting} onOpen={robot.watch} onDismiss={robot.hide} />
-    {chats.activeChat?.robot ? <RobotView watch={watch} ready={robot.ready} onPicked={robot.show} /> : <RobotPicker watch={watch} onStarted={robot.show} />}
+    <button onClick={() => robot.remove(chats.activeChat!.id)}>Delete run</button>
+    <ChatSidebar chats={chats.chats} activeChat={chats.activeChat?.id ?? null} robotRuns={robot.runs} liveRobots={watch.live} onOpenRobot={robot.watch} openingRobot={watch.loading} onChatSelect={chats.select}
+      onChatDelete={robot.remove} onChatCreate={vi.fn()} onChatRename={vi.fn()} isCollapsed={false} onToggleCollapse={vi.fn()} theme="dark" platform="win32" />
+    <RobotLive issue={watch.openIssue} onDismissIssue={watch.dismissIssue} runs={robot.waiting} onOpen={robot.watch} onDismiss={robot.hide} />
+    {chats.activeChat?.robot && <RobotView watch={watch} ready={robot.ready} compact onPicked={robot.show} />}
   </>;
 }
+/** A run or robot chat in the chat list */
+const row = (title: string) => within(screen.getByRole('navigation', { name: 'Chats' })).getAllByText(title).map(text => text.closest('button')!);
 const flush = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const run = () => screen.getByRole('region', { name: 'Robot' });
 const view = run;
 const title = () => screen.getByRole('heading', { level: 1 }).textContent;
 
+let shown: (id: string) => void;
 beforeEach(() => {
   vi.useFakeTimers();
   localStorage.clear();
   (ChatManager as any).instance = undefined;
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  window.pip = { robotWatch: { list: async () => ({ folder: 'D:/x', feeds: [feed] }), open: vi.fn(async () => feed), video: async () => null, chooseFolder: vi.fn() } } as any;
+  window.pip = { robotWatch: { list: async () => ({ folder: 'D:/x', feeds: [feed] }), open: vi.fn(async () => feed), video: async () => null, chooseFolder: vi.fn(), onShow: (cb: (id: string) => void) => { shown = cb; return () => {}; } } } as any;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); window.pip = original; });
 
 async function start() {
   render(<Harness />);
   expect(screen.queryByRole('region', { name: 'Robot' })).toBeNull();
-  fireEvent.click(screen.getByText('Watch robot'));
   await flush();
-  fireEvent.click(screen.getByText('Find the stove'));
+  fireEvent.click(row('Find the stove')[0]);
   await flush();
 }
 
@@ -78,15 +82,11 @@ it('goes back to the last chat, pauses there, and keeps one chat per run', async
   fireEvent.click(screen.getByText('Leave'));
   expect(title()).toBe('Welcome Chat');
   await wait(20_000);
-  fireEvent.click(screen.getByText('Chat: Find the stove'));
+  fireEvent.click(row('Find the stove')[0]);
   expect(run()).toHaveTextContent('Find the stove and go to it');
   expect(run()).not.toHaveTextContent('Test result');
   fireEvent.click(screen.getByText('Leave'));
-  fireEvent.click(screen.getByText('Watch robot'));
-  await flush();
-  fireEvent.click(screen.getByText('Find the stove'));
-  await flush();
-  expect(screen.getAllByText('Chat: Find the stove')).toHaveLength(1);
+  expect(row('Find the stove')).toHaveLength(1);
 });
 
 it('shows the finished run when Ally starts in a robot chat', async () => {
@@ -129,6 +129,18 @@ it('spins on the run while it loads and while it plays', async () => {
   expect(screen.getByRole('status', { name: 'Running' }).closest('button')).toHaveTextContent('Other runs');
   fireEvent.click(screen.getByLabelText('Pause'));
   expect(screen.queryByRole('status', { name: 'Running' })).toBeNull();
+});
+
+it('stays out of the list once deleted, until it is opened again', async () => {
+  await start();
+  const chat = JSON.parse(localStorage.getItem('ally-removed-robot-runs') ?? '[]');
+  expect(chat).toEqual([]);
+  fireEvent.click(screen.getByText('Delete run'));
+  await flush();
+  expect(within(screen.getByRole('navigation', { name: 'Chats' })).queryByText('Find the stove')).toBeNull();
+  await act(async () => shown('stove'));
+  await flush();
+  expect(title()).toBe('Find the stove');
 });
 
 describe('a live run', () => {
@@ -178,9 +190,7 @@ describe('a live run', () => {
     fireEvent.click(screen.getByLabelText('Hide live robot'));
     await wait(9000);
     expect(screen.queryByRole('status', { name: 'Live robot' })).toBeNull();
-    fireEvent.click(screen.getByText('Watch robot'));
-    await flush();
-    fireEvent.click(screen.getByText('Find the stove'));
+    fireEvent.click(row('House search')[0]);
     await flush();
     more = { events: [], poses: [], last: 0, offset: 100, live: false };
     await wait(1100);

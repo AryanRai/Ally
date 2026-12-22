@@ -112,6 +112,10 @@ export interface PipAPI {
   // Claude Code / Codex agent backends
   chief?: {
     state: () => Promise<ChiefState>;
+    /** The Chief's one ongoing conversation, shared with phone and watch */
+    thread: () => Promise<import('../../electron/chief/thread').ThreadEntry[]>;
+    /** Live calls are set up and the Chief is switched on */
+    canTalk: () => Promise<boolean>;
     setSoul: (text: string) => Promise<ChiefState>;
     remember: (text: string) => Promise<ChiefState>;
     forget: (id: string) => Promise<ChiefState>;
@@ -122,6 +126,9 @@ export interface PipAPI {
   call?: {
     start: () => Promise<boolean>;
     end: () => Promise<void>;
+    /** Type to Ally: into the running call, or as a quiet session of its own */
+    text: (line: string) => Promise<void>;
+    onTyped: (callback: (event: { type: string; [key: string]: unknown }) => void) => () => void;
     audio: (pcm: Uint8Array) => void;
     image: (jpeg: Uint8Array) => void;
     onEvent: (callback: (event: { type: string; [key: string]: unknown }) => void) => () => void;
@@ -209,6 +216,8 @@ export interface PipAPI {
     live(): Promise<{ runs: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue: string }>;
     more(id: string, offset: number): Promise<import('../../electron/robotWatch/feed').RobotMore>;
     picture(id: string, shown?: number): Promise<{ at: number; bytes: Uint8Array } | null>;
+    /** The Chief or an agent was asked to put a run on screen */
+    onShow(callback: (id: string) => void): () => void;
   };
   freefall?: {
     status():Promise<{issue:string;models:string[];task?:import('../../electron/freefall/session').State}>;

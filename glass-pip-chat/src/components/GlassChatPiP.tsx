@@ -1,10 +1,10 @@
-import FreefallBar from './FreefallBar';
-import RobotPicker from './robot/RobotPicker';
+import { FreefallRunning } from './chief/ChiefFreefall';
 import { RobotIcon } from './robot/RobotIcon';
 import RobotView from './robot/RobotView';
 import RobotLive from './robot/RobotLive';
 import { useRobotWatch } from '../hooks/useRobotWatch';
 import { useRobotChats } from '../hooks/useRobotChats';
+import { useAllyTalk } from '../hooks/useAllyTalk';
 import { GlassIconButton } from './liquid-glass/ally';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -23,7 +23,7 @@ import { useWindowManagement } from '../hooks/useWindowManagement';
 import { useWindowSizing } from '../hooks/useWindowSizing';
 import ExpandedChatSurface from './chat/ExpandedChatSurface';
 import ChiefPanel from './chief/ChiefPanel';
-import CallScreen, { formatDuration } from './call/CallScreen';
+import CallScreen from './call/CallScreen';
 import { useLiveCall } from '@/hooks/useLiveCall';
 import { useContextMonitoring } from '../hooks/useContextMonitoring';
 import { useSpeechService } from '../hooks/useSpeechService';
@@ -113,7 +113,10 @@ export default function GlassChatPiP() {
   const [callOpen, setCallOpen] = useState(false);
   const [videoOnConnect, setVideoOnConnect] = useState(false);
   const call = useLiveCall();
-  const startCall = useCallback((video = false) => { setCallOpen(true); setVideoOnConnect(video); void call.start(); }, [call.start]);
+  const startCall = useCallback((video = false) => {
+    if (speech.voiceModeEnabled) speech.setVoiceModeEnabled(false); // only one thing listens at a time
+    setCallOpen(true); setVideoOnConnect(video); void call.start();
+  }, [call.start, speech.voiceModeEnabled]);
   useEffect(() => {
     if (videoOnConnect && call.status === 'live') { setVideoOnConnect(false); void call.toggleShare('camera'); }
   }, [videoOnConnect, call.status, call.toggleShare]);
@@ -262,6 +265,9 @@ export default function GlassChatPiP() {
     speech.setVoiceModeEnabled(enabled);
   };
 
+  const talk = useAllyTalk({ call, chatVoice: { on: speech.voiceModeEnabled, listening: speech.isListening, set: setVoiceMode } });
+  const callProblem = callOpen ? '' : talk.problem;
+
   // ---- Chat + window actions ------------------------------------------------
 
   const createChat = () => {
@@ -279,7 +285,9 @@ export default function GlassChatPiP() {
   const robot = activeChat?.robot;
   const robotChats = useRobotChats(chats, robotWatch, selectChat);
   const robotView = (compact: boolean) => <RobotView watch={robotWatch} ready={robotChats.ready} compact={compact} onPicked={robotChats.show} notice={activeChat?.sendFailure?.message} />;
-  const robotLive = <RobotLive runs={robotChats.waiting} onOpen={robotChats.watch} onDismiss={robotChats.hide} />;
+  // Shown in every chat and size: a robot that just went live, and Stop while Freefall works
+  const notices = <><RobotLive issue={robot ? '' : robotWatch.openIssue} onDismissIssue={robotWatch.dismissIssue} runs={robotChats.waiting} onOpen={robotChats.watch} onDismiss={robotChats.hide} /><FreefallRunning /><PerceptionBar onlyRunning perception={perception} chat={activeChat} onOpenSession={() => openMeetingChat()} /></>;
+  useEffect(() => setChiefOpen(false), [activeChat?.id]);
   const robotBack = <GlassIconButton onClick={robotChats.leave} aria-label="Back to your last chat" title="Back to your last chat" className="!size-7"><RobotIcon name="back" /></GlassIconButton>;
   useEffect(() => window.pip?.onReplyOpen?.(notice => {
     if (notice.chatId && chats.getChat(notice.chatId)) selectChat(notice.chatId);
@@ -372,7 +380,7 @@ export default function GlassChatPiP() {
     /howyouseeme|droidcore|camera|vision|screenshot|view_image|perceive|look|see|hear|listen|audio|\.(png|jpe?g|gif|webp)\b/i.test(
       s.toolExecution.name + ' ' + JSON.stringify(s.toolExecution.parameters ?? {}))
   );
-  const listening = speech.voiceModeEnabled && speech.isListening;
+  const listening = talk.listening;
   const watchingRobot = robotChats.ready && !isTyping;
   const sensing = listening || watchingRobot || (isTyping && (perceiving || !!lastUser?.metadata?.image));
   const mood: OrbMood = isTyping ? 'busy' : listening ? 'listening' : 'idle';
@@ -400,6 +408,7 @@ export default function GlassChatPiP() {
   // Header padding is 8px above and 12px below. Content grows down from the pill.
   let collapsedHeight = Math.max(COLLAPSED.baseHeight, collapsedBodyHeight + 20);
   // Portals still live inside the native window; make room for the agent picker.
+  if ((inCall && !callOpen) || callProblem) collapsedHeight += 32;
   if (showModelSelector) collapsedHeight = Math.max(collapsedHeight, 440);
   if (showSettings) collapsedHeight = Math.max(collapsedHeight, 600);
 
@@ -492,9 +501,9 @@ export default function GlassChatPiP() {
               onResume={conversation.canResume ? () => void conversation.resume() : undefined}
               chats={chats.chats}
               activeChat={activeChat?.id || null}
-              onChatSelect={selectChat}
+              onChatSelect={id => { setChiefOpen(false); selectChat(id); }}
               onChatCreate={createChat}
-              onChatDelete={chats.remove}
+              onChatDelete={robotChats.remove}
               onChatRename={chats.rename}
               isCollapsed={sidebarCollapsed}
               onToggleCollapse={() => setSidebarCollapsed(!sidebarCollapsed)}
@@ -511,8 +520,10 @@ export default function GlassChatPiP() {
               onOpenChief={() => setChiefOpen(open => !open)}
               onCallChief={() => startCall(false)}
               chiefActive={chiefOpen}
+              robotRuns={robotChats.runs}
               liveRobots={robotWatch.live}
               onOpenRobot={robotChats.watch}
+              openingRobot={robotWatch.loading}
               callDevice={inCall && !call.elsewhere ? "this PC" : call.elsewhere}
             />
           </div>
@@ -520,14 +531,25 @@ export default function GlassChatPiP() {
 
         <div className="relative flex-1 flex flex-col min-h-0 min-w-0 chat-main-area">
           {inCall && !callOpen && (
-            <button type="button" onClick={() => setCallOpen(true)} className="relative z-30 flex h-8 shrink-0 items-center justify-center gap-2 bg-emerald-600/90 text-xs font-medium text-white hover:bg-emerald-500">
+            <button type="button" onClick={() => setCallOpen(true)} className="relative z-30 flex h-8 shrink-0 items-center justify-center gap-2 bg-emerald-600/90 px-3 text-xs font-medium text-white hover:bg-emerald-500">
               <span className="size-1.5 animate-pulse rounded-full bg-white" />
-              {call.status === 'live' ? `Call with Ally · ${formatDuration(Date.now() - call.startedAt)}` : 'Calling Ally…'} · Tap to return
+              <span className="truncate">{call.status !== 'live' ? 'Connecting to Ally…' : call.lines.at(-1)?.text || 'Ally is listening'}</span><span className="shrink-0 opacity-80">Open</span>
             </button>
           )}
+          {callProblem && (
+            <div role="alert" className="relative z-30 flex h-8 shrink-0 items-center gap-3 bg-red-950/90 px-3 text-xs text-red-100">
+              <span className="min-w-0 flex-1 truncate" title={callProblem}>{callProblem}</span>
+              <button type="button" className="shrink-0 underline" onClick={() => void talk.toggle()}>Try again</button>
+              <button type="button" className="shrink-0 underline" onClick={talk.dismiss}>Dismiss</button>
+            </div>
+          )}
           {chiefOpen && !state.collapsed && (
-            <div className="absolute inset-0 z-20 bg-[#0c0c0d]/90 backdrop-blur-2xl backdrop-saturate-150">
-              <ChiefPanel inCall={inCall} onClose={() => setChiefOpen(false)} onCall={startCall}
+            <div className="absolute inset-0 z-20 bg-[#0c0c0d]">
+              <ChiefPanel talk={{ on: talk.on, listening, toggle: () => void talk.toggle() }}
+                robots={robotWatch.available ? { runs: robotWatch.feeds, folder: robotWatch.folder, issue: robotWatch.issue || robotWatch.liveIssue, onOpen: id => { setChiefOpen(false); robotChats.watch(id); }, onChooseFolder: () => void robotWatch.chooseFolder() } : undefined}
+                meeting={perception.available && <PerceptionBar perception={perception} chat={activeChat} onOpenSession={() => { setChiefOpen(false); openMeetingChat(); }} />}
+                orbToChat={talk.toChat} onOrbToChat={talk.setToChat}
+                inCall={inCall} onClose={() => setChiefOpen(false)} onCall={startCall}
                 onOpenChat={(provider, id) => {
                   setChiefOpen(false);
                   const saved = chats.chats.find(c => c.agent?.provider === provider && (c.agent.sessionId === id || c.agent.originalSessionId === id));
@@ -604,14 +626,14 @@ export default function GlassChatPiP() {
                   title: <>{robotBack}<span className="min-w-0 flex-1 truncate text-[13px]" title={activeChat?.title}>{activeChat?.title}</span></>,
                   view: robotView(true),
                 }}
-                notice={robotLive}
-                menuControls={!robot && <><RobotPicker watch={robotWatch} onStarted={robotChats.show} /><FreefallBar draft={input}/><PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} /></>}
+                notice={notices}
+                onOpenChief={window.pip?.chief && (() => { setChiefOpen(true); toggleCollapse(); })}
                 currentModel={conversation.model}
                 showModelSelector={showModelSelector}
                 onModelSelectorToggle={() => setShowModelSelector(s => !s)}
                 onModelSelect={conversation.setModel}
-                voiceModeEnabled={speech.voiceModeEnabled}
-                onVoiceModeToggle={() => setVoiceMode(!speech.voiceModeEnabled)}
+                voiceModeEnabled={talk.on}
+                onVoiceModeToggle={() => void talk.toggle()}
                 speechServiceConnected={speech.isConnected}
                 isContextExpanded={isContextExpanded}
                 onContextExpandedChange={setIsContextExpanded}
@@ -653,12 +675,12 @@ export default function GlassChatPiP() {
           </div>
 
           {/* Content */}
-          {robot ? !state.collapsed && <>{robotLive}{robotView(false)}</> : <ExpandedChatSurface
+          {robot ? !state.collapsed && <>{notices}{robotView(false)}</> : <ExpandedChatSurface
             key={activeChat?.id ?? 'empty'}
             collapsed={state.collapsed}
             transcript={<>
                 {/* Transcript (AI Elements): sticks to the bottom while the agent streams */}
-                {robotLive}
+                {notices}
                 <ContextCards perception={perception} chat={activeChat} />
                 <Conversation className="flex-1 select-text">
                   <ConversationContent className={cn('px-3 py-3', { compact: 'gap-3', normal: 'gap-5', comfortable: 'gap-7' }[appSettings.ui.messageSpacing])}>
@@ -708,9 +730,6 @@ export default function GlassChatPiP() {
                 </div>}
                 <CircleSelectionControls />
                 <VisualTutorControls tutor={tutor} disabled={!activeChat || activeIsWorking || externalWorking} />
-                <RobotPicker watch={robotWatch} onStarted={robotChats.show} />
-                <FreefallBar draft={input}/>
-                <PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} />
                 <MessageQueueStack chatId={activeChat?.agent?.sessionId ? `${activeChat.agent.provider}:${activeChat.agent.sessionId}` : undefined} />
                 {screenNotice && <div role="status" className="border-t border-border px-3 py-2 text-xs text-foreground/80">{screenNotice}</div>}
                 <ChatInput
@@ -744,7 +763,7 @@ export default function GlassChatPiP() {
                   onRobotModeToggle={toggleRobotMode}
                   sensing={sensing}
                   robotStatus={robotStatus}
-                  voice={{ enabled: speech.voiceModeEnabled, listening: speech.voiceModeEnabled && speech.isListening, onToggle: () => setVoiceMode(!speech.voiceModeEnabled) }}
+                  voice={{ enabled: talk.on, listening, onToggle: () => void talk.toggle() }}
                   agent={agentProps}
                 />
 
