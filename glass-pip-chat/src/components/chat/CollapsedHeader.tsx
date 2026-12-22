@@ -22,6 +22,8 @@ interface CollapsedHeaderProps {
   decisions?: ChatInteractionCardProps['request'][];
   onAnswerDecision?: ChatInteractionCardProps['onAnswer'];
   meetingControls?: React.ReactNode;
+  /** The robot being watched, always visible under the pill */
+  robotStrip?: React.ReactNode;
   menuControls?: React.ReactNode;
   drawingControls?: React.ReactNode;
   heightConstrained?: boolean;
@@ -98,6 +100,7 @@ export default function CollapsedHeader({
   decisions,
   onAnswerDecision,
   meetingControls,
+  robotStrip,
   menuControls,
   drawingControls,
   heightConstrained,
@@ -272,6 +275,8 @@ export default function CollapsedHeader({
           </button>
         </div>
       </div>
+
+      {robotStrip}
 
       {/* Hover extras: the controls the pill doesn't need all the time */}
       <AnimatePresence initial={false}>

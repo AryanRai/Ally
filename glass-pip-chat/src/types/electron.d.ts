@@ -200,6 +200,13 @@ export interface PipAPI {
     pickFolder: (current?: string) => Promise<string | null>;
     onEvent: (callback: (data: { runId: string; event: AgentEvent }) => void) => () => void;
   };
+  /** Robot runs to watch (electron/robotWatch); video bytes stay in this window */
+  robotWatch?: {
+    list(): Promise<{ folder: string; feeds: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue?: string }>;
+    chooseFolder(): Promise<{ folder: string; feeds: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue?: string }>;
+    open(id: string): Promise<import('../../electron/robotWatch/feed').RobotFeed>;
+    video(id: string): Promise<Uint8Array | null>;
+  };
   freefall?: {
     status():Promise<{issue:string;models:string[];task?:import('../../electron/freefall/session').State}>;
     start(task:{text:string;mode:'preview'|'live';model?:string}):Promise<import('../../electron/freefall/session').State>;

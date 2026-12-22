@@ -1,6 +1,6 @@
 // Ally's adapters for the opt-in Liquid Glass experiment (Settings › Look › Experimental).
 // The other files in this folder are third-party registry code (MIT, liquidglass.onemorethink.dev,
-// `npx shadcn@4.24.1 add .../r/{card,button,tabs,dropdown-menu}.json`) and stay verbatim;
+// `npx shadcn@4.24.1 add .../r/{card,button,tabs,dropdown-menu,slider}.json`) and stay verbatim;
 // Ally-specific choices live here so a re-install can't drop them.
 //
 // Ally has no `.dark` class on <html>, so each glass surface sits in a `dark` scope: the
@@ -11,6 +11,7 @@ import { GlassCard } from './glass-card';
 import { GlassLayer, type GlassOptics } from './glass-layer';
 import { GlassButton, type GlassButtonProps } from './glass-button';
 import { GlassTabs, type GlassTabsProps } from './glass-tabs';
+import { RangeSlider, type RangeSliderProps } from './controls/RangeSlider';
 import { cn } from '@/lib/utils';
 
 export function DarkScope({ children }: { children: ReactNode }) {
@@ -34,6 +35,15 @@ export function GlassIconButton({ className, ...props }: GlassButtonProps) {
     <DarkScope>
       <GlassButton size="sm" pull={false} className={cn('!size-8 !px-0', className)} {...props} />
     </DarkScope>
+  );
+}
+
+/** A bare slider: the label names it for screen readers but is not drawn. */
+export function GlassSlider({ className, ...props }: RangeSliderProps & { label: string; className?: string }) {
+  return (
+    <div className={cn('dark min-w-0 flex-1 [&>div]:max-w-none [&>div]:gap-0 [&_label]:sr-only', className)}>
+      <RangeSlider theme="dark" showValue={false} size="sm" {...props} />
+    </div>
   );
 }
 

@@ -1,4 +1,8 @@
 import FreefallBar from './FreefallBar';
+import RobotPicker from './robot/RobotPicker';
+import RobotStrip from './robot/RobotStrip';
+import RobotView from './robot/RobotView';
+import { useRobotWatch } from '../hooks/useRobotWatch';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '../lib/utils';
@@ -102,6 +106,8 @@ export default function GlassChatPiP() {
   const [showSettings, setShowSettings] = useState(false);
   // Chief of Staff and live calls (one call shared across desktop, phone and watch)
   const [chiefOpen, setChiefOpen] = useState(false);
+  const robotWatch = useRobotWatch();
+  const [robotOpen, setRobotOpen] = useState(false);
   const [callOpen, setCallOpen] = useState(false);
   const [videoOnConnect, setVideoOnConnect] = useState(false);
   const call = useLiveCall();
@@ -360,9 +366,11 @@ export default function GlassChatPiP() {
       s.toolExecution.name + ' ' + JSON.stringify(s.toolExecution.parameters ?? {}))
   );
   const listening = speech.voiceModeEnabled && speech.isListening;
-  const sensing = listening || (isTyping && (perceiving || !!lastUser?.metadata?.image));
+  const watchingRobot = !!robotWatch.feed && !isTyping;
+  const sensing = listening || watchingRobot || (isTyping && (perceiving || !!lastUser?.metadata?.image));
   const mood: OrbMood = isTyping ? 'busy' : listening ? 'listening' : 'idle';
-  const robotStatus: RobotStatus = listening ? 'listening' : isTyping ? (sensing ? 'seeing' : toolRunning ? 'tool' : 'thinking') : 'idle';
+  const robotStatus: RobotStatus = listening ? 'listening' : isTyping ? (sensing ? 'seeing' : toolRunning ? 'tool' : 'thinking')
+    : robotWatch.playing ? (robotWatch.view?.deciding ? 'thinking' : ['look', 'sighting'].includes(robotWatch.view?.robot?.kind ?? '') ? 'seeing' : 'tool') : 'idle';
 
   // When a turn ends, react to how it went
   const [robotPulse, setRobotPulse] = useState<RobotPulse | null>(null);
@@ -519,6 +527,11 @@ export default function GlassChatPiP() {
                 }} />
             </div>
           )}
+          {robotOpen && robotWatch.feed && !state.collapsed && (
+            <div className="absolute inset-0 z-20 bg-[#0c0c0d]">
+              <RobotView watch={robotWatch} onClose={() => setRobotOpen(false)} />
+            </div>
+          )}
           {callOpen && <CallScreen call={call} onMinimize={() => { setCallOpen(false); if (!inCall) setVideoOnConnect(false); }} />}
           {/* Header */}
           <div
@@ -583,7 +596,8 @@ export default function GlassChatPiP() {
                 screenAutoAttach={screenAutoAttach}
                 onScreenAutoAttachToggle={() => setScreenAutoAttach(value => !value)}
                 onClipboardAutoAttachToggle={() => context.setContextToggleEnabled(!context.contextToggleEnabled)}
-                menuControls={<><FreefallBar draft={input}/><PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} /></>}
+                robotStrip={robotWatch.feed && <RobotStrip watch={robotWatch} onOpen={() => { setRobotOpen(true); toggleCollapse(); }} />}
+                menuControls={<><RobotPicker watch={robotWatch} /><FreefallBar draft={input}/><PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} /></>}
                 currentModel={conversation.model}
                 showModelSelector={showModelSelector}
                 onModelSelectorToggle={() => setShowModelSelector(s => !s)}
@@ -684,6 +698,7 @@ export default function GlassChatPiP() {
                 </div>}
                 <CircleSelectionControls />
                 <VisualTutorControls tutor={tutor} disabled={!activeChat || activeIsWorking || externalWorking} />
+                {robotWatch.feed ? <RobotStrip watch={robotWatch} onOpen={() => setRobotOpen(true)} /> : <RobotPicker watch={robotWatch} onStarted={() => setRobotOpen(true)} />}
                 <FreefallBar draft={input}/>
                 <PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} />
                 <MessageQueueStack chatId={activeChat?.agent?.sessionId ? `${activeChat.agent.provider}:${activeChat.agent.sessionId}` : undefined} />
