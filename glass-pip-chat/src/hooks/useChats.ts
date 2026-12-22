@@ -42,6 +42,7 @@ export function useChats() {
     setAgent: (chatId: string, agent: Chat['agent']) => mutate(m => m.setChatAgent(chatId, agent)),
     openAgentSession: (agent: NonNullable<Chat['agent']>, title: string, messages?: Message[], createdAt?: number) =>
       mutate(m => m.openAgentSession(agent, title, messages, createdAt)),
+    openRobotRun: (robot: NonNullable<Chat['robot']>, title: string) => mutate(m => m.openRobotRun(robot, title)),
     syncAgentSession: (chatId: string, provider: AgentProvider, sessionId: string, messages: Message[], cwd?: string) => {
       if (manager.syncAgentSession(chatId, provider, sessionId, messages, cwd)) refresh();
     },

@@ -180,6 +180,12 @@ export function useAgentConversation({ chats, robotMode, onSentence }: Options) 
     const { context, image } = extras;
     const chat = chats.activeChat;
     if (!chat || !text.trim()) return;
+    // A robot chat has no agent behind it yet: voice and Circle must not start one in it
+    if (chat.robot) {
+      const message = 'You can only watch this robot run for now. Open another chat to ask something.';
+      chats.setSendFailure(chat.id, { message, text });
+      return { error: message };
+    }
     const attachedImages = (extras.attachments ?? []).filter(a => a.kind === 'image');
     const files = (extras.attachments ?? []).filter(a => a.kind !== 'image').map(a => ({ name: a.name, path: a.path, size: a.size }));
     const withFiles = (prompt: string) => files.length ? `${prompt}\n\nAttached files (read them from disk):\n${files.map(f => `- ${f.path}`).join('\n')}` : prompt;

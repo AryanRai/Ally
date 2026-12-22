@@ -319,6 +319,9 @@ const pipAPI = {
     chooseFolder: () => ipcRenderer.invoke('robotWatch:chooseFolder'),
     open: (id: string) => ipcRenderer.invoke('robotWatch:open', id),
     video: (id: string) => ipcRenderer.invoke('robotWatch:video', id),
+    live: () => ipcRenderer.invoke('robotWatch:live'),
+    more: (id: string, offset: number) => ipcRenderer.invoke('robotWatch:more', id, offset),
+    picture: (id: string, shown?: number) => ipcRenderer.invoke('robotWatch:picture', id, shown),
   },
   // ally-chats MCP server: cross-chat find / read / forward for every agent
   freefall: process.platform === 'win32' ? {

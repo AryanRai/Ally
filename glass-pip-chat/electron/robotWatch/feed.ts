@@ -1,11 +1,11 @@
 /**
  * Robot-watch feed: what a robot did and why, one JSON object per line.
- * A replay file and (later) a live robot use the same lines; see docs/robot-watch.md.
+ * A replay file and a live robot use the same lines; see docs/robot-watch.md.
  */
 
 /** ai = the model's own choice or words, robot = ordinary robot code, test = a score the robot did not know. */
 export type RobotSpeaker = 'ai' | 'robot' | 'test';
-const KINDS = ['task', 'decision', 'reasoning', 'words', 'status', 'walk', 'look', 'sighting', 'problem', 'result'] as const;
+const KINDS = ['task', 'thinking', 'decision', 'reasoning', 'words', 'status', 'walk', 'look', 'sighting', 'problem', 'result'] as const;
 export type RobotEventKind = typeof KINDS[number];
 
 export interface RobotEvent {
@@ -39,9 +39,20 @@ export interface RobotFeedInfo {
   ok?: boolean;
   camera?: RobotCamera;
   video?: string;
+  /** The computer a live run is on */
+  machine?: string;
+  /** False for a run that must not be talked to, such as a scored test */
+  prompts: boolean;
+  /** Running right now: a live run that has not ended and was heard from in the last minute */
+  live?: boolean;
+  /** A live run that said it was finished */
+  ended?: boolean;
 }
 
+export interface RobotRows { events: RobotEvent[]; poses: RobotPose[]; end?: { ok?: boolean }; last: number }
 export interface RobotFeed extends RobotFeedInfo { events: RobotEvent[]; poses: RobotPose[] }
+/** What a live run added since `offset` bytes */
+export interface RobotMore extends RobotRows { offset: number; live: boolean }
 
 const MAX_ROWS = 50_000;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -61,6 +72,8 @@ function header(row: any): RobotFeedInfo {
     camera: c && [c.height, c.pitch, c.halfH, c.halfV].every(num) ? { height: c.height, pitch: c.pitch, halfH: c.halfH, halfV: c.halfV } : undefined,
     // A plain file name only: the feed may not point outside its own folder
     video: typeof row.video === 'string' && /^[\w.-]+\.mp4$/i.test(row.video) ? row.video : undefined,
+    machine: str(row.machine, 80) || undefined,
+    prompts: row.prompts === true,
   };
 }
 
@@ -71,15 +84,17 @@ export function parseHeader(line: string): RobotFeedInfo {
 }
 
 /** Unknown or damaged lines are skipped, so a newer robot can add kinds without breaking Ally. */
-export function parseFeed(content: string): RobotFeed {
-  const lines = content.split(/\r?\n/).filter(Boolean);
-  const info = parseHeader(lines[0] ?? '');
+export function parseRows(lines: string[]): RobotRows {
   const events: RobotEvent[] = [];
   const poses: RobotPose[] = [];
-  for (const line of lines.slice(1, MAX_ROWS)) {
+  let end: RobotRows['end'];
+  let last = 0;
+  for (const line of lines.slice(-MAX_ROWS)) {
     let row: any;
     try { row = JSON.parse(line); } catch { continue; }
     if (!row || !num(row.t)) continue;
+    last = Math.max(last, row.t);
+    if (row.type === 'end') end = { ok: typeof row.ok === 'boolean' ? row.ok : undefined };
     if (row.type === 'pose' && num(row.x) && num(row.y) && num(row.yaw)) poses.push({ t: row.t, x: row.x, y: row.y, yaw: row.yaw });
     if (row.type !== 'event' || !KINDS.includes(row.kind) || !['ai', 'robot', 'test'].includes(row.by)) continue;
     const text = str(row.text, 4000).trim();
@@ -94,7 +109,14 @@ export function parseFeed(content: string): RobotFeed {
   }
   events.sort((a, b) => a.t - b.t);
   poses.sort((a, b) => a.t - b.t);
-  return { ...info, duration: info.duration || Math.max(0, events.at(-1)?.t ?? 0, poses.at(-1)?.t ?? 0), events, poses };
+  return { events, poses, end, last };
+}
+
+export function parseFeed(content: string): RobotFeed {
+  const lines = content.split(/\r?\n/).filter(Boolean);
+  const info = parseHeader(lines[0] ?? '');
+  const { events, poses, end, last } = parseRows(lines.slice(1));
+  return { ...info, ok: info.ok ?? end?.ok, duration: info.duration || last, events, poses };
 }
 
 export interface RobotView {
@@ -112,7 +134,8 @@ export interface RobotView {
 
 /** The state at one moment. Only looks back, so a replay shows what a live viewer would have seen. */
 export function viewAt(feed: RobotFeed, now: number): RobotView {
-  const past = feed.events.filter(e => e.t <= now);
+  const said = feed.events.filter(e => e.t <= now);
+  const past = said.filter(e => e.kind !== 'thinking');
   const back = [...past].reverse();
   const robot = back.find(e => e.by !== 'ai');
   // A look on the way does not end a walk; reaching, failing or finishing does.
@@ -129,7 +152,8 @@ export function viewAt(feed: RobotFeed, now: number): RobotView {
   return {
     past, robot, pose,
     ai: back.find(e => e.by === 'ai'),
-    deciding: feed.events.some(e => e.by === 'ai' && !!e.thinkS && e.t > now && e.t - e.thinkS <= now),
+    // A live run says that it is thinking; a recording only knows afterwards how long it took
+    deciding: said.filter(e => e.by === 'ai').at(-1)?.kind === 'thinking' || feed.events.some(e => e.by === 'ai' && !!e.thinkS && e.t > now && e.t - e.thinkS <= now),
     target: step?.kind === 'walk' ? step.target : undefined,
   };
 }

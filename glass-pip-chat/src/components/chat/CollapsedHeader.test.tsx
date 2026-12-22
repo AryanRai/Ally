@@ -32,6 +32,20 @@ describe('collapsed live reader', () => {
     expect(toggle).toHaveBeenCalledTimes(2);
   });
 
+  it('shows only the robot in a robot chat: no input, messages, capture toggles or model picker', () => {
+    render(<CollapsedHeader {...props} messages={[user, reply]} chatTitle="Old chat" robotRun={{ title: <b>Find the stove</b>, view: <p>Walking 3 m</p> }} />);
+    expect(screen.getByText('Find the stove')).toBeInTheDocument();
+    expect(screen.getByText('Walking 3 m')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Message Ally')).not.toBeInTheDocument();
+    expect(screen.queryByText('Decisions and next steps')).not.toBeInTheDocument();
+    expect(screen.queryByText('Take meeting notes')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Screen/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agent status' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'More controls' }));
+    expect(screen.queryByText('Model')).not.toBeInTheDocument();
+    expect(screen.getByText('Size S')).toBeInTheDocument();
+  });
+
   it('keeps context and agent toggles in one small row while history is inside More', () => {
     const screenToggle = vi.fn(), clipboardToggle = vi.fn();
     render(<CollapsedHeader {...props} messages={[user, reply]} screenAutoAttach onScreenAutoAttachToggle={screenToggle} onClipboardAutoAttachToggle={clipboardToggle} />);

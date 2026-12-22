@@ -46,6 +46,8 @@ export interface Chat {
   updatedAt: number;
   /** Local send failure is separate from native history, which may omit rejected sends. */
   sendFailure?: { message: string; text: string };
+  /** Set when this chat is a robot run to watch. Only the run's id is kept: its steps and video stay in the recordings folder. */
+  robot?: { id: string; robot: string; source: 'replay' | 'live' };
   /** Set when this chat is backed by a Claude Code / Codex session */
   agent?: {
     provider: AgentProvider;

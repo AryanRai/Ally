@@ -15,6 +15,15 @@ describe('ChatManager', () => {
   beforeEach(() => {
     manager = freshManager();
   });
+  it('keeps one chat per robot run, and tells apart runs with the same name', () => {
+    const run = (id: string) => ({ id, robot: 'G1', source: 'replay' as const });
+    const first = manager.openRobotRun(run('bed-1'), 'Find the bed');
+    expect(manager.openRobotRun(run('bed-2'), 'Find the bed').title).toBe('Find the bed (2)');
+    expect(manager.openRobotRun(run('bed-1'), 'Find the bed').id).toBe(first.id);
+    expect(manager.getActiveChat()?.id).toBe(first.id);
+    (ChatManager as unknown as { instance?: ChatManager }).instance = undefined;
+    expect(ChatManager.getInstance().getActiveChat()?.robot?.id).toBe('bed-1');
+  });
   it('archives overflow before freeing native cache and persists navigation without losing local or failed sends', async () => {
     const linked=manager.openAgentSession({provider:'codex',sessionId:'native'},'Native',[{...message('large'),content:'x'.repeat(40000)}]);
     const failed=manager.openAgentSession({provider:'codex',sessionId:'failed'},'Failed',[message('unsent')]);

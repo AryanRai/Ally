@@ -204,8 +204,11 @@ export interface PipAPI {
   robotWatch?: {
     list(): Promise<{ folder: string; feeds: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue?: string }>;
     chooseFolder(): Promise<{ folder: string; feeds: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue?: string }>;
-    open(id: string): Promise<import('../../electron/robotWatch/feed').RobotFeed>;
+    open(id: string): Promise<import('../../electron/robotWatch/feed').RobotFeed & { offset: number }>;
     video(id: string): Promise<Uint8Array | null>;
+    live(): Promise<{ runs: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue: string }>;
+    more(id: string, offset: number): Promise<import('../../electron/robotWatch/feed').RobotMore>;
+    picture(id: string, shown?: number): Promise<{ at: number; bytes: Uint8Array } | null>;
   };
   freefall?: {
     status():Promise<{issue:string;models:string[];task?:import('../../electron/freefall/session').State}>;
