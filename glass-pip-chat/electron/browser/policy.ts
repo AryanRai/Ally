@@ -11,7 +11,7 @@ export function webURL(raw: unknown) {
 export function callerKey(caller: string | undefined, chatId: unknown) {
   if (caller && chatId && caller !== chatId) throw Error('Browser chat does not match the calling chat.');
   const key = caller || chatId;
-  if (typeof key !== 'string' || !/^(codex|claude):[\w-]{1,200}$/.test(key)) throw Error('Provide the originating provider:session chatId.');
+  if (typeof key !== 'string' || !/^(?:(?:codex|claude|grok):[\w-]{1,200}|antigravity:[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(key)) throw Error('Provide the originating provider:session chatId.');
   return key;
 }
 export const taskKey = (caller: string) => 'ally-agent-' + createHash('sha256').update(caller).digest('hex').slice(0, 32);

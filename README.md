@@ -48,6 +48,12 @@ Press `Ctrl+Shift+Space` to circle part of the screen. In this example, the ques
 | --- | --- |
 | ![Circle around Central station on the sample metro map](docs/assets/screenshots/circle.png) | ![Drawing board highlighting the interchange at Central](docs/assets/screenshots/board.png) |
 
+### Freefall on Windows
+
+Type or dictate a task in the chat box, open **Freefall**, then choose **Preview steps** or **Live control**. Both ask before sharing your display with Gemini. Preview shows the proposed actions. Live control can click and type. Press **Esc twice** to stop. See [setup, privacy and chat tools](docs/freefall.md).
+
+<img src="docs/assets/screenshots/freefall.png" alt="Freefall above the Ally chat composer with Gemini 3.8 Flash selected and Preview steps and Live control available" width="660" />
+
 ### Meeting mode
 
 Choose which sources Ally can use before starting a meeting. Notes and answers go into the selected chat. For ordinary dictation, [voice settings](docs/voice-and-notifications.md) support local transcription and configured Google Cloud speech.

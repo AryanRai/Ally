@@ -97,6 +97,7 @@ export function grokArgs(opts: AgentRunOptions): string[] {
   const args = ['-p', opts.prompt, '--output-format', 'streaming-json', '--no-wait-for-background'];
   if (opts.sessionId) args.push('-r', opts.sessionId);
   if (opts.permission === 'full') args.push('--always-approve');
+  if (opts.reasoningEffort) args.push('--reasoning-effort', opts.reasoningEffort);
   if (opts.model && opts.model !== 'default') args.push('--model', opts.model);
   return args;
 }
@@ -109,6 +110,7 @@ export function claudeArgs(opts: AgentRunOptions, robot: { promptFile?: string; 
   // Real permission prompts reach the user's devices instead of being silently denied.
   if (interactive && opts.permission !== 'full' && !opts.ephemeral) args.push('--permission-prompt-tool', 'stdio');
   if (opts.model && opts.model !== 'default') args.push('--model', opts.model);
+  if (opts.reasoningEffort) args.push('--effort', opts.reasoningEffort);
   if (opts.sessionId) args.push('--resume', opts.sessionId);
   else if (opts.newSessionId && !opts.ephemeral) args.push('--session-id', opts.newSessionId);
   if (robot.promptFile) args.push('--append-system-prompt-file', robot.promptFile);
@@ -336,8 +338,8 @@ async function startTrackedRun(
   if (opts.provider === 'antigravity') {
     const source = opts.sessionId ? antigravitySessionSource(opts.sessionId) : undefined;
     if (source === 'antigravity-ide') throw new Error('Open this conversation in Antigravity IDE to reply.');
-    if (source !== 'antigravity-cli') {
-      const hub = await detectAntigravityHub();
+    const hub = source !== 'antigravity-cli' ? await detectAntigravityHub() : undefined;
+    if (source !== 'antigravity-cli' && (opts.sessionId || hub)) {
       if (!hub) throw new Error('Open the Antigravity desktop app to send a message to this chat.');
       if (opts.sessionId && [...antigravityRuns.values()].some(run => run.sessionId === opts.sessionId)) {
         throw new Error('Ally is already sending a message to this Antigravity chat.');

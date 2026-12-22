@@ -49,13 +49,20 @@ export function registerBrowserTools() {
     const key = JSON.stringify([owner, args.backend, args.profileId, operation.tabId]);
     const run = async (): Promise<ToolResult> => {
       if (ctx.signal?.aborted) throw Error('Browser request cancelled before dispatch.');
+      if (!ctx.caller && (ctx.external || /^(antigravity|grok):/.test(owner))) {
+        const signal = ctx.signal ?? new AbortController().signal;
+        const decision = await interactions.request({chatId:owner,kind:'approval',title:'Allow external browser request?',
+          detail:[owner,args.backend,operation.operation,operation.url || operation.tabId || ''].join(' · '), fields:[],
+          actions:[{value:'accept',label:'Allow once'},{value:'decline',label:'Deny'},{value:'cancel',label:'Cancel'}]},signal);
+        if (decision.action !== 'accept' || signal.aborted) throw Error('External browser request was not approved.');
+      }
       let chromeTask: string | undefined;
       if (args.backend === 'chrome') {
         if (typeof args.profileId !== 'string') throw Error('Choose a connected Chrome profileId from browser_connections.');
         if (!await chrome.waitForConnection(args.profileId)) throw Error('The selected Chrome profile is disconnected after a bounded reconnect wait. Open the Ally extension popup for diagnostics, then inspect browser_connections. No command was dispatched.');
         const taskOwner = JSON.stringify([owner, args.profileId]);
         const previous = chromeTasks.get(taskOwner);
-        const provider = owner.startsWith('codex:') ? 'codex' : 'claude';
+        const provider = owner.split(':')[0] as import('../agent/types.js').AgentProvider;
         const managedRun = managedSessionRunId(provider, owner.slice(provider.length + 1));
         const activity = !managedRun && provider === 'codex' ? await readDesktopActivity(owner.slice(6)) : undefined;
         // Stop remains binding within the current turn. A later genuine user

@@ -313,7 +313,19 @@ const pipAPI = {
     },
   },
 
+  // Recorded (later live) robot runs: what the robot does and why
+  robotWatch: {
+    list: () => ipcRenderer.invoke('robotWatch:list'),
+    chooseFolder: () => ipcRenderer.invoke('robotWatch:chooseFolder'),
+    open: (id: string) => ipcRenderer.invoke('robotWatch:open', id),
+    video: (id: string) => ipcRenderer.invoke('robotWatch:video', id),
+  },
   // ally-chats MCP server: cross-chat find / read / forward for every agent
+  freefall: process.platform === 'win32' ? {
+    status: () => ipcRenderer.invoke('freefall:status'),
+    start: (task:unknown) => ipcRenderer.invoke('freefall:start',task),
+    stop: (id:string) => ipcRenderer.invoke('freefall:stop',id),
+  } : undefined,
   chatsMcp: {
     status: () => ipcRenderer.invoke('chatsMcp:status'),
     appStatus: () => ipcRenderer.invoke('chatsMcp:appStatus'),
