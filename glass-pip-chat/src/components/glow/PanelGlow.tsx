@@ -4,6 +4,7 @@ import * as React from "react"
 import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity"
 import type { LiveOrbPaletteColors } from "./livePalette"
 import type { PanelGlowStyle } from "./styles"
+import { cancelCalmFrame, requestCalmFrame } from "@/lib/calmFrames"
 import {
   PANEL_GLOW_FADE_IN_MS,
   PANEL_GLOW_FADE_OUT_MS,
@@ -153,7 +154,7 @@ export function AnimatedPanelGlowWeb({
       intensityRef.current = preview ? 1 : from + (target - from) * easeInOutCubic(t)
       if (!mq.matches) {
         const step = resolved.animationSpeed < 0 ? -1 : 1
-        const elapsed = Math.min(64, Math.max(0, now - last))
+        const elapsed = Math.min(100, Math.max(0, now - last))
         angleRef.current = (angleRef.current + step * 360 * elapsed / rotationPeriodMs) % 360
       }
       last = now
@@ -172,11 +173,12 @@ export function AnimatedPanelGlowWeb({
       }
       // Idle, hidden and settled reduced-motion glows consume no animation frames.
       if (!document.hidden && !isTutorActive() && renderStrength > 0 && (t < 1 || (target && !mq.matches))) {
-        rafRef.current = requestAnimationFrame(tick)
+        // Each step repaints the whole border. Fades stay smooth; the blurred rotation is fine at ~15 fps.
+        rafRef.current = requestCalmFrame(tick, t < 1 ? 0 : 60)
       }
     }
     const wake = () => {
-      cancelAnimationFrame(rafRef.current)
+      cancelCalmFrame(rafRef.current)
       last = performance.now()
       tick(last)
     }
@@ -186,7 +188,7 @@ export function AnimatedPanelGlowWeb({
     const offTutor = onTutorActivity(wake)
     wake()
     return () => {
-      cancelAnimationFrame(rafRef.current)
+      cancelCalmFrame(rafRef.current)
       mq.removeEventListener("change", wake)
       document.removeEventListener("visibilitychange", wake)
       offTutor()

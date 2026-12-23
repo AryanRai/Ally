@@ -2,6 +2,7 @@
 import * as React from "react"
 
 import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity"
+import { cancelCalmFrame, requestCalmFrame } from "@/lib/calmFrames"
 
 export type CloudWaveOrbColors = {
   main: [number, number, number]
@@ -207,25 +208,25 @@ export default function CloudWaveOrb({
 
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
 
-      if (!reduced) rafRef.current = requestAnimationFrame(draw)
+      if (!reduced) rafRef.current = requestCalmFrame(draw)
     }
 
     const onMotion = () => {
       reduced = motionQuery.matches
-      cancelAnimationFrame(rafRef.current)
+      cancelCalmFrame(rafRef.current)
       if (reduced) draw(performance.now())
-      else rafRef.current = requestAnimationFrame(draw)
+      else rafRef.current = requestCalmFrame(draw)
     }
     motionQuery.addEventListener("change", onMotion)
 
     const onVisibility = () => {
       if (document.hidden || isTutorActive()) {
-        cancelAnimationFrame(rafRef.current)
+        cancelCalmFrame(rafRef.current)
         rafRef.current = 0
       } else if (reduced) {
         draw(performance.now())
       } else if (!rafRef.current) {
-        rafRef.current = requestAnimationFrame(draw)
+        rafRef.current = requestCalmFrame(draw)
       }
     }
     document.addEventListener("visibilitychange", onVisibility)
@@ -233,19 +234,19 @@ export default function CloudWaveOrb({
     // A fullscreen tutor board hides the window without document.hidden; pause the same way.
     const offTutor = onTutorActivity((tutorOn) => {
       if (tutorOn || document.hidden) {
-        cancelAnimationFrame(rafRef.current)
+        cancelCalmFrame(rafRef.current)
         rafRef.current = 0
       } else if (reduced) {
         draw(performance.now())
       } else if (!rafRef.current) {
-        rafRef.current = requestAnimationFrame(draw)
+        rafRef.current = requestCalmFrame(draw)
       }
     })
 
-    rafRef.current = requestAnimationFrame(draw)
+    rafRef.current = requestCalmFrame(draw)
 
     return () => {
-      cancelAnimationFrame(rafRef.current)
+      cancelCalmFrame(rafRef.current)
       motionQuery.removeEventListener("change", onMotion)
       document.removeEventListener("visibilitychange", onVisibility)
       offTutor()

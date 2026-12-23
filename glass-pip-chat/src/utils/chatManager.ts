@@ -5,6 +5,8 @@ const CHAT_STORAGE_KEY = 'glass_pip_chats';
 const SELECTION_KEY = 'ally-active-chat';
 type SavedSelection = Pick<Chat, 'id' | 'title' | 'agent' | 'robot' | 'createdAt' | 'updatedAt'>;
 
+const SYNC_SAVE_MS = 60_000;
+
 /** Keep reported usage and interrupted output omitted by app-server history. */
 function retainUsage(previous: Message[], incoming: Message[]): Message[] {
   const key = (m: Message) => `${m.role}:${m.content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()}`;
@@ -42,6 +44,9 @@ function retainUsage(previous: Message[], incoming: Message[]): Message[] {
 export class ChatManager {
   private static instance: ChatManager;
   private state: ChatState;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  /** The transcript as last refreshed, to notice edits made here since */
+  private synced = new WeakMap<Chat, { messages: Message[]; count: number }>();
   private compactCache = localStorage.getItem('ally-compact-chat-cache') === 'true';
   private recoveringStorage = false;
   /** Serialized JSON per chat object, so a save costs the changed chat
@@ -51,6 +56,9 @@ export class ChatManager {
 
   private constructor() {
     this.state = this.loadState();
+    const flush = () => { if (this.saveTimer !== undefined) this.saveState(); };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
   }
 
   static getInstance(): ChatManager {
@@ -189,7 +197,16 @@ export class ChatManager {
     };
   }
 
+  /**
+   * For refreshed transcripts: their source is on disk, and a save writes every chat at once,
+   * so a chat that keeps growing is saved now and then and when Ally is hidden or closed.
+   */
+  private saveSoon(): void {
+    this.saveTimer ??= setTimeout(() => this.saveState(), SYNC_SAVE_MS);
+  }
+
   private saveState(): void {
+    clearTimeout(this.saveTimer); this.saveTimer = undefined;
     this.saveSelection();
     try {
       const chats = this.state.chats.map(chat => this.serializeChat(chat));
@@ -453,17 +470,26 @@ export class ChatManager {
     return existing;
   }
 
-  /** Refresh a linked transcript without changing selection, drafts or its local title. */
-  syncAgentSession(chatId: string, provider: AgentProvider, sessionId: string, messages: Message[], cwd?: string): boolean {
+  /**
+   * Refresh a linked transcript without changing selection, drafts or its local title.
+   * `keep`: the first messages are the same as in the last refresh, so only the rest is compared.
+   */
+  syncAgentSession(chatId: string, provider: AgentProvider, sessionId: string, messages: Message[], cwd?: string, keep = 0): boolean {
     const chat = this.getChatById(chatId);
     if (!chat?.agent || chat.agent.provider !== provider || chat.agent.sessionId !== sessionId) return false;
-    messages = retainUsage(chat.messages, messages);
-    if (JSON.stringify(chat.messages) === JSON.stringify(messages) && (!cwd || chat.agent.cwd === cwd)) return false;
-    chat.messages = messages;
+    const synced = this.synced.get(chat);
+    // From the question that led to the first change: replies are matched to their question.
+    let from = synced && synced.messages === chat.messages && synced.count === chat.messages.length ? Math.min(keep, chat.messages.length) : 0;
+    while (from > 0 && messages[from]?.role !== 'user') from--;
+    const before = chat.messages.slice(from), after = retainUsage(before, messages.slice(from));
+    const changed = JSON.stringify(before) !== JSON.stringify(after);
+    if (!changed && (!cwd || chat.agent.cwd === cwd)) return false;
+    if (changed) chat.messages = from ? [...chat.messages.slice(0, from), ...after] : after;
+    this.synced.set(chat, { messages: chat.messages, count: chat.messages.length });
     if (cwd) chat.agent.cwd = cwd;
     chat.updatedAt = messages.at(-1)?.timestamp ?? chat.updatedAt;
     this.touch(chat);
-    this.saveState();
+    this.saveSoon();
     return true;
   }
 

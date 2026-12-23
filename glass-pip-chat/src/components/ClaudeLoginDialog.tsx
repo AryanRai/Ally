@@ -1,5 +1,6 @@
+import { SpinIcon } from '@/components/ui/spinner';
 import { useEffect, useState } from 'react';
-import { CheckCircle2, LoaderCircle, XCircle } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { ClaudeAccount } from '../../electron/agent/claudeLogin';
@@ -62,7 +63,7 @@ export default function ClaudeLoginDialog() {
 
         {step === 'waiting' && (
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin" />
+            <SpinIcon className="mt-0.5 size-3.5" />
             {tracked
               ? 'Approve in the browser and keep the sign-in window open. Ally will check when it closes.'
               : 'Finish signing in in the terminal window, then press Check.'}
@@ -70,7 +71,7 @@ export default function ClaudeLoginDialog() {
         )}
 
         {step === 'checking' && (
-          <p className="flex items-center gap-2 text-xs text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" /> Checking sign-in…</p>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground"><SpinIcon className="size-3.5" /> Checking sign-in…</p>
         )}
 
         {step === 'done' && account && (

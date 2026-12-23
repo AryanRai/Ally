@@ -59,7 +59,7 @@ describe('selected session synchronization', () => {
     let finish: (value: AgentSessionSnapshot) => void = () => {};
     loadSession.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     act(() => notify('codex'));
-    expect(loadSession).toHaveBeenLastCalledWith('codex', 'first', '1');
+    expect(loadSession).toHaveBeenLastCalledWith('codex', 'first', '1', true);
     loadSession.mockResolvedValueOnce(snapshot('Second chat', '2'));
     rerender({ id: 'second' });
     await waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
@@ -107,4 +107,36 @@ it('acknowledges only the exact rendered reply while its reader is visible and f
   act(() => notify('codex'));
   await waitFor(() => expect(markRead).toHaveBeenCalledWith('codex', 's', 'reply-1'));
   unmount();
+});
+
+it('joins changes onto the history it has, keeps earlier messages as they were, and reloads when out of step', async () => {
+  localStorage.clear();
+  (ChatManager as unknown as { instance?: ChatManager }).instance = undefined;
+  const reply = (role: 'user' | 'assistant', content: string, timestamp: number, usage?: { outputTokens: number }) => ({ role, content, timestamp, ...(usage ? { usage } : {}) });
+  const chat = ChatManager.getInstance().openAgentSession({ provider: 'claude', sessionId: 's' }, 'Long', [], 1);
+  let notify!: (provider: 'claude') => void;
+  const loadSession = vi.fn().mockResolvedValueOnce({ revision: '1', messages: [reply('user', 'One', 1), reply('assistant', 'First', 2, { outputTokens: 5 }), reply('user', 'Two', 3), reply('assistant', 'Wor', 4)] })
+    .mockResolvedValue({ revision: '1', unchanged: true, messages: [] });
+  window.pip = { agent: { loadSession, onSessionsChanged: (fn: typeof notify) => { notify = fn; return () => {}; } } } as any;
+  const { result, unmount } = renderHook(() => { const chats = useChats(); useSessionSync(chats, false); return chats; });
+  const text = () => result.current.activeChat?.messages.map(m => m.content);
+  await waitFor(() => expect(text()).toEqual(['One', 'First', 'Two', 'Wor']));
+  const kept = result.current.getChat(chat.id)!.messages[1];
+  const write = vi.spyOn(Storage.prototype, 'setItem');
+  loadSession.mockResolvedValueOnce({ revision: '2', keep: 3, messages: [reply('assistant', 'Working', 4), reply('user', 'Three', 5)] });
+  act(() => notify('claude'));
+  await waitFor(() => expect(text()).toEqual(['One', 'First', 'Two', 'Working', 'Three']));
+  expect(loadSession).toHaveBeenLastCalledWith('claude', 's', '1', true);
+  expect(result.current.getChat(chat.id)!.messages[1]).toBe(kept);
+  expect(result.current.getChat(chat.id)!.messages.map(m => m.id)).toEqual(['user-s-0', 'assistant-s-1', 'user-s-2', 'assistant-s-3', 'user-s-4']);
+  expect(write).not.toHaveBeenCalled(); // saved later, not on every refresh
+  window.dispatchEvent(new Event('pagehide'));
+  expect(JSON.parse(localStorage.getItem('glass_pip_chats')!).chats.find((c: any) => c.id === chat.id).messages).toHaveLength(5);
+  loadSession.mockResolvedValueOnce({ revision: '3', keep: 9, messages: [] }).mockResolvedValueOnce({ revision: '3', messages: [reply('user', 'Fresh', 1)] });
+  act(() => notify('claude'));
+  await waitFor(() => expect(loadSession.mock.calls.at(-1)![2]).toBe('2'));
+  await act(async () => {});
+  act(() => notify('claude'));
+  await waitFor(() => expect(text()).toEqual(['Fresh']));
+  write.mockRestore(); unmount();
 });

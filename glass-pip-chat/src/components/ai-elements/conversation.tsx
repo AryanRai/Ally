@@ -10,11 +10,20 @@ import { StickToBottom, useStickToBottomContext } from "use-stick-to-bottom";
 
 export type ConversationProps = ComponentProps<typeof StickToBottom>;
 
+/**
+ * Scroll positions are rounded to whole screen pixels, so at 125% or 150% display scaling the
+ * bottom may never be reached exactly, and the library would retry on every frame forever.
+ */
+export const reachableBottom: NonNullable<ConversationProps["targetScrollTop"]> = (target, { scrollElement }) =>
+  Math.abs(target - scrollElement.scrollTop) <= 1 ? scrollElement.scrollTop : target;
+
 export const Conversation = ({ className, ...props }: ConversationProps) => (
+  // Jump rather than glide: a glide repaints a long chat on every frame, and a growing reply never lets it end.
   <StickToBottom
     className={cn("relative flex-1 overflow-y-hidden", className)}
-    initial="smooth"
-    resize="smooth"
+    initial="instant"
+    resize="instant"
+    targetScrollTop={reachableBottom}
     role="log"
     {...props}
   />
@@ -28,7 +37,9 @@ export const ConversationContent = ({
   className,
   ...props
 }: ConversationContentProps) => (
+  // Its own layer, so scrolling moves the chat instead of repainting it.
   <StickToBottom.Content
+    scrollClassName="will-change-transform"
     className={cn("flex flex-col gap-8 p-4", className)}
     {...props}
   />

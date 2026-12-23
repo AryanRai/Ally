@@ -1,7 +1,8 @@
+import { SpinIcon } from '@/components/ui/spinner';
 import CodexAccountSettings from './CodexAccountSettings';
 import ClaudeAccountSettings from './ClaudeAccountSettings';
 import { useEffect, useState } from 'react';
-import { FolderOpen, CheckCircle2, XCircle, LoaderCircle } from 'lucide-react';
+import { FolderOpen, CheckCircle2, XCircle } from 'lucide-react';
 import { openClaudeLogin } from '@/lib/claudeLogin';
 import ChatsMcpSettings from './ChatsMcpSettings';
 import type { ClaudeAccount } from '../../../electron/agent/claudeLogin';
@@ -73,7 +74,7 @@ export default function AgentSettingsSection({ platform, theme }: AgentSettingsS
               <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px]">
                 <span className={cn('min-w-0 flex-1 truncate', muted)}>
                   {account === 'checking' ? (
-                    <span className="inline-flex items-center gap-1"><LoaderCircle className="w-3 h-3 animate-spin" /> Checking sign-in…</span>
+                    <span className="inline-flex items-center gap-1"><SpinIcon className="w-3 h-3" /> Checking sign-in…</span>
                   ) : account?.ok ? (
                     `Signed in${account.email ? ` as ${account.email}` : ''}${account.plan ? ` · ${account.plan}` : ''}`
                   ) : account ? (

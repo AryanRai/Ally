@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { isTutorActive, onTutorActivity } from '../../lib/tutorActivity';
 import { hexToUnitRgb, type GlowPalette } from './palette';
 import { createQuadProgram, easeOutCubic, prefersReducedMotion } from './webgl';
+import { cancelCalmFrame, requestCalmFrame } from '@/lib/calmFrames';
+
 
 /** Mary's aurora input glow (Orbit aurora-conf.ts; WebGL2 port of Reacticx Aurora). */
 const FRAGMENT = `#version 300 es
@@ -109,6 +111,7 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
 
     const reduced = prefersReducedMotion();
     let time = 0;
+    let last = 0;
     let frame = 0;
     let running = false;
     // The aurora is pinned to the composer, so the rect only changes when the
@@ -125,13 +128,15 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
     const resume = () => {
       if (!running && !paused()) {
         running = true;
-        frame = requestAnimationFrame(draw);
+        frame = requestCalmFrame(draw);
       }
     };
 
     const draw = (now: number) => {
       running = false;
       if (paused()) return;
+      const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / 60;
+      last = now;
       const f = fade.current;
       const t = Math.min(1, (now - f.start) / (f.to ? FADE_IN_MS : FADE_OUT_MS));
       f.value = f.from + (f.to - f.from) * easeOutCubic(t);
@@ -149,7 +154,7 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       if (f.value > 0.01) {
-        if (!reduced) time += 1 / 60;
+        if (!reduced) time += dt;
         gl.uniform2f(uniform('iResolution'), pw, ph);
         gl.uniform1f(uniform('iTime'), time);
         gl.uniform1f(uniform('uIntensity'), f.value * SETTINGS.intensity);
@@ -159,7 +164,7 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
         return;
       }
       running = true;
-      frame = requestAnimationFrame(draw);
+      frame = requestCalmFrame(draw);
     };
     // The [active] effect calls this when the glow turns back on.
     wake.current = resume;
@@ -167,11 +172,11 @@ export default function AuroraGlow({ active, colors, className }: AuroraGlowProp
     document.addEventListener('visibilitychange', onVisibility);
     const offTutor = onTutorActivity(() => resume());
     running = true;
-    frame = requestAnimationFrame(draw);
+    frame = requestCalmFrame(draw);
 
     return () => {
       wake.current = null;
-      cancelAnimationFrame(frame);
+      cancelCalmFrame(frame);
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
       offTutor();

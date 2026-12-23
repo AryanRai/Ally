@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { isTutorActive, onTutorActivity } from '../../lib/tutorActivity';
 import { boostPalette, hexToUnitRgb, type GlowPalette } from './palette';
 import { createQuadProgram, prefersReducedMotion } from './webgl';
+import { cancelCalmFrame, requestCalmFrame } from '@/lib/calmFrames';
 
 /** Mary's energy-orb shader (Orbit live-mode orb; WebGL2 port of Reacticx). */
 const FRAGMENT = `#version 300 es
@@ -100,17 +101,13 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
         return;
       }
       const idle = target.current === MOOD.idle;
-      // Idle orbs drift slowly, so a repaint every ~250ms is indistinguishable.
-      if (idle && last && now - last < IDLE_FRAME_MS) {
-        frame = requestAnimationFrame(draw);
-        return;
-      }
       const dt = last ? Math.min((now - last) / 1000, idle ? IDLE_FRAME_MS / 1000 + 0.05 : 0.05) : 0;
       last = now;
-      live.speed += (target.current.speed - live.speed) * EASE;
-      live.intensity += (target.current.intensity - live.intensity) * EASE;
-      live.glow += (target.current.glow - live.glow) * EASE;
-      live.floor += (target.current.floor - live.floor) * EASE;
+      const ease = 1 - (1 - EASE) ** (dt * 60);
+      live.speed += (target.current.speed - live.speed) * ease;
+      live.intensity += (target.current.intensity - live.intensity) * ease;
+      live.glow += (target.current.glow - live.glow) * ease;
+      live.floor += (target.current.floor - live.floor) * ease;
       if (!reduced) time += dt * live.speed;
 
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -123,17 +120,18 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
       gl.uniform1f(uniform('uGlowRadius'), live.glow - amp.current * 0.06);
       gl.uniform1f(uniform('uFloor'), live.floor);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      frame = requestAnimationFrame(draw);
+      // Idle orbs drift slowly, so a repaint every ~250ms is indistinguishable.
+      frame = requestCalmFrame(draw, idle ? IDLE_FRAME_MS : 0);
     };
-    frame = requestAnimationFrame(draw);
+    frame = requestCalmFrame(draw);
 
     const onVisibility = () => {
       if (document.hidden || isTutorActive()) {
-        cancelAnimationFrame(frame);
+        cancelCalmFrame(frame);
         frame = 0;
       } else if (!frame) {
         last = 0;
-        frame = requestAnimationFrame(draw);
+        frame = requestCalmFrame(draw);
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -141,16 +139,16 @@ export default function EnergyOrb({ size, colors, mood = 'idle', amplitude = 0, 
     // A fullscreen tutor board hides the window without document.hidden; pause the same way.
     const offTutor = onTutorActivity((tutorOn) => {
       if (tutorOn || document.hidden) {
-        cancelAnimationFrame(frame);
+        cancelCalmFrame(frame);
         frame = 0;
       } else if (!frame) {
         last = 0;
-        frame = requestAnimationFrame(draw);
+        frame = requestCalmFrame(draw);
       }
     });
 
     return () => {
-      cancelAnimationFrame(frame);
+      cancelCalmFrame(frame);
       document.removeEventListener('visibilitychange', onVisibility);
       offTutor();
       quad.dispose();
