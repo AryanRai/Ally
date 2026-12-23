@@ -2,6 +2,7 @@
 import { cn } from "@/lib/utils";
 import { isTutorActive, onTutorActivity } from "@/lib/tutorActivity";
 import { useEffect, useRef } from "react";
+import { cancelCalmFrame, requestCalmFrame } from "@/lib/calmFrames";
 
 export type AgentAvatarProps = Omit<
   React.CanvasHTMLAttributes<HTMLCanvasElement>,
@@ -38,12 +39,6 @@ const SPARKLE_BOOST = 25;
 /** Scale pulse: whole avatar breathes in size */
 const SCALE_PULSE_SPEED = 0.0008;
 const SCALE_PULSE_AMOUNT = 0.03;
-
-/**
- * The fastest oscillation above has a ~1.6s period, so ~30fps is visually the
- * same as the display rate while costing a fraction of the 36 blurred fills.
- */
-const FRAME_INTERVAL_MS = 32;
 
 /** Max hue spread from base — wider for richer color variation */
 const HUE_SPREAD = 45;
@@ -154,7 +149,6 @@ const AgentAvatar = ({
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let shouldAnimate = animated && !motionQuery.matches;
-    let lastFrame = -Infinity;
     let onScreen = true;
 
     const draw = (time: number) => {
@@ -163,11 +157,6 @@ const AgentAvatar = ({
         rafRef.current = 0;
         return;
       }
-      if (shouldAnimate && time - lastFrame < FRAME_INTERVAL_MS) {
-        rafRef.current = requestAnimationFrame(draw);
-        return;
-      }
-      lastFrame = time;
       ctx.clearRect(0, 0, size, size);
 
       // Scale pulse — whole avatar breathes
@@ -257,20 +246,19 @@ const AgentAvatar = ({
       ctx.restore();
 
       if (shouldAnimate) {
-        rafRef.current = requestAnimationFrame(draw);
+        rafRef.current = requestCalmFrame(draw);
       }
     };
 
     const drawNow = () => {
-      lastFrame = -Infinity;
       draw(0);
     };
 
     const handleMotionChange = () => {
-      cancelAnimationFrame(rafRef.current);
+      cancelCalmFrame(rafRef.current);
       shouldAnimate = animated && !motionQuery.matches;
       if (shouldAnimate) {
-        rafRef.current = requestAnimationFrame(draw);
+        rafRef.current = requestCalmFrame(draw);
       } else {
         drawNow();
       }
@@ -280,10 +268,10 @@ const AgentAvatar = ({
 
     const handleVisibilityChange = () => {
       if (document.hidden || isTutorActive()) {
-        cancelAnimationFrame(rafRef.current);
+        cancelCalmFrame(rafRef.current);
         rafRef.current = 0;
       } else if (shouldAnimate) {
-        if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+        if (!rafRef.current) rafRef.current = requestCalmFrame(draw);
       } else {
         drawNow(); // static avatar: repaint the frame a hidden mount skipped
       }
@@ -293,10 +281,10 @@ const AgentAvatar = ({
     // A fullscreen tutor board hides the window without document.hidden; pause the same way.
     const offTutor = onTutorActivity((tutorOn) => {
       if (tutorOn || document.hidden) {
-        cancelAnimationFrame(rafRef.current);
+        cancelCalmFrame(rafRef.current);
         rafRef.current = 0;
       } else if (shouldAnimate) {
-        if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+        if (!rafRef.current) rafRef.current = requestCalmFrame(draw);
       } else {
         drawNow(); // static avatar: repaint the frame a hidden mount skipped
       }
@@ -308,24 +296,24 @@ const AgentAvatar = ({
         : new IntersectionObserver(([entry]) => {
             onScreen = entry?.isIntersecting ?? true;
             if (!onScreen) {
-              cancelAnimationFrame(rafRef.current);
+              cancelCalmFrame(rafRef.current);
               rafRef.current = 0;
             } else if (!document.hidden && !isTutorActive()) {
               if (!shouldAnimate) drawNow();
-              else if (!rafRef.current) rafRef.current = requestAnimationFrame(draw);
+              else if (!rafRef.current) rafRef.current = requestCalmFrame(draw);
             }
           });
     visibility?.observe(canvas);
 
     if (shouldAnimate) {
-      rafRef.current = requestAnimationFrame(draw);
+      rafRef.current = requestCalmFrame(draw);
     } else {
       drawNow();
     }
 
     return () => {
       visibility?.disconnect();
-      cancelAnimationFrame(rafRef.current);
+      cancelCalmFrame(rafRef.current);
       motionQuery.removeEventListener("change", handleMotionChange);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       offTutor();

@@ -56,7 +56,9 @@ When a recording has no model reasoning (`hasReasoning: false`), the view says s
 - Unknown kinds and damaged lines are skipped.
 - `thinking` (by `ai`): the model was asked and has not answered yet. Live runs only.
 - A live run has `"source":"live"`, no `duration`, and optionally `machine` and `prompts`. Lines are only ever added. It writes something at least every 15 s (`{"type":"beat","t":30}` when there is nothing to say) and finishes with `{"type":"end","t":95}`, optionally with `ok`.
-- Its newest picture is `<name>.jpg` in the same folder. Only that one is kept.
+- Its camera, while it is live: `<name>.clips/clip-000001`, `clip-000002`, … about 2 s each. A clip is one line of JSON, `{"t":[…],"size":[…]}` (the time and byte size of each picture), then the JPEGs one after another. Ally plays them about 4 s behind and needs only the newest few.
+- After it ends, `<name>.mp4` in the same folder is its video, starting at second 0 of the run. While `<name>.clips/` is there and the video is not, Ally says that the video is being made.
+- Its newest picture is `<name>.jpg`. It is shown until the camera moves, and for runs that send no clips.
 - A new `task` line starts a new trial: the map starts again from there.
 - `video` is a plain `.mp4` file name in the same folder, starting at `t = 0`, at real speed.
 

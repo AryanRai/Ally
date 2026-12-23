@@ -1,7 +1,7 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { parseFeed, parseHeader, parseRows, type RobotFeedInfo, type RobotMore } from './feed.js';
+import { parseFeed, parseHeader, parseRows, type RobotClips, type RobotFeedInfo, type RobotMore } from './feed.js';
 import { startFeeder } from './feeder.js';
 import { registerRobotTools } from './tools.js';
 
@@ -11,6 +11,8 @@ const MAX_VIDEO = 200 * 1024 * 1024;
 const MAX_LISTED = 200;
 /** A live run writes at least every 15 s; after this long it has stopped or lost its connection */
 const SILENT_MS = 60_000;
+/** A live camera comes in clips of about 2 s. Someone who starts watching needs only the newest few. */
+const MAX_CLIPS = 3;
 
 /** Robots that are running right now, for the Chief of Staff's status. */
 let liveRuns: () => Promise<RobotFeedInfo[]> = async () => [];
@@ -44,11 +46,21 @@ async function feedFile(folder: string, id: unknown): Promise<string> {
   return path.join(folder, id + SUFFIX);
 }
 
+const exists = (file: string) => fs.access(file).then(() => true, () => false);
+/** While a run is live its clips are in `<id>.clips/`; afterwards they become `<id>.mp4`. */
+async function camera(folder: string, id: unknown): Promise<{ filming: boolean; video?: string }> {
+  if (await exists(path.join(folder, `${id}.mp4`))) return { filming: false, video: `${id}.mp4` };
+  return { filming: await exists(path.join(folder, `${id}.clips`)) };
+}
+
 export async function readFeed(folder: string, id: unknown) {
   const file = await feedFile(folder, id);
   if ((await fs.stat(file)).size > MAX_FEED) throw Error('That recording is too large to open.');
   const [info, content] = [await glance(file), await fs.readFile(file, 'utf8')];
-  return { ...parseFeed(content), id: id as string, live: info.live, ended: info.ended, updatedAt: info.updatedAt, offset: Buffer.byteLength(content.slice(0, content.lastIndexOf('\n') + 1)) };
+  const feed = parseFeed(content);
+  const { filming, video = undefined } = feed.source === 'live' ? await camera(folder, id) : { filming: false, video: feed.video };
+  // A machine that went away never says that it is over; its video says so
+  return { ...feed, video, filming, id: id as string, live: info.live, ended: info.ended || (feed.source === 'live' && !info.live && !!video), updatedAt: info.updatedAt, offset: Buffer.byteLength(content.slice(0, content.lastIndexOf('\n') + 1)) };
 }
 
 /** What a live run wrote after `offset`, whole lines only. */
@@ -61,7 +73,7 @@ export async function readMore(folder: string, id: unknown, offset: unknown): Pr
     const { buffer, bytesRead } = await handle.read(Buffer.alloc(Math.min(MAX_FEED, Math.max(0, size - from))), 0, undefined, from);
     const whole = buffer.subarray(0, bytesRead).lastIndexOf(10) + 1;
     const rows = parseRows(buffer.toString('utf8', 0, whole).split('\n').filter(Boolean));
-    return { ...rows, offset: from + whole, live: !rows.end && Date.now() - mtimeMs < SILENT_MS };
+    return { ...rows, offset: from + whole, live: !rows.end && Date.now() - mtimeMs < SILENT_MS, ...await camera(folder, id) };
   } finally { await handle.close(); }
 }
 
@@ -71,6 +83,31 @@ export async function readPicture(folder: string, id: unknown, shown: unknown): 
   const file = path.join(folder, `${id}.jpg`);
   const at = await fs.stat(file).then(s => s.ctimeMs + s.size, () => 0);
   return at && at !== shown ? { at, bytes: new Uint8Array(await fs.readFile(file)) } : null;
+}
+
+/** One clip: a line of JSON with each picture's time and size, then the JPEGs one after another. */
+function readClip(bytes: Buffer): RobotClips['frames'] {
+  const start = bytes.indexOf(10) + 1;
+  const { t, size } = JSON.parse(bytes.toString('utf8', 0, start));
+  let at = start;
+  return (t as unknown[]).map((time, i) => {
+    const end = at + size[i];
+    if (typeof time !== 'number' || !Number.isInteger(size[i]) || size[i] <= 0 || end > bytes.length) throw Error('damaged clip');
+    const jpeg = new Uint8Array(bytes.subarray(at, end));
+    at = end;
+    return { t: time, jpeg };
+  });
+}
+
+/** What the camera of a live run took after clip `after`, or nothing when there is nothing newer. */
+export async function readClips(folder: string, id: unknown, after: unknown): Promise<RobotClips | null> {
+  await feedFile(folder, id);
+  const from = typeof after === 'number' ? after : 0;
+  const numbers = (await fs.readdir(path.join(folder, `${id}.clips`)).catch(() => [] as string[]))
+    .map(name => Number(/^clip-(\d{6})$/.exec(name)?.[1])).filter(n => n > from).sort((a, b) => a - b).slice(-MAX_CLIPS);
+  if (!numbers.length) return null;
+  const frames = await Promise.all(numbers.map(n => fs.readFile(path.join(folder, `${id}.clips`, `clip-${String(n).padStart(6, '0')}`)).then(readClip).catch(() => [])));
+  return { last: numbers.at(-1)!, frames: frames.flat() };
 }
 
 export async function readVideo(folder: string, id: unknown): Promise<Uint8Array | null> {
@@ -119,6 +156,7 @@ export function registerRobotWatch(getWindow: () => BrowserWindow | null): void 
   });
   handle('robotWatch:more', async (id, _win, offset) => readMore(await chosen(), id, offset));
   handle('robotWatch:picture', async (id, _win, shown) => readPicture(await chosen(), id, shown));
+  handle('robotWatch:clips', async (id, _win, after) => readClips(await chosen(), id, after));
   handle('robotWatch:open', async id => readFeed(await chosen(), id));
   handle('robotWatch:video', async id => readVideo(await chosen(), id));
   handle('robotWatch:chooseFolder', async (_value, win) => {

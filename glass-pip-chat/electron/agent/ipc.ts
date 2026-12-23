@@ -241,12 +241,12 @@ export function registerAgentIpc(getWindow: () => BrowserWindow | null, onConfig
     if (win && !win.isDestroyed()) win.webContents.send('agent:liveStudyReply', reply);
   });
   app.once('will-quit', () => { stopLiveStudy(); liveStudyReplies.close(); });
-  ipcMain.handle('agent:loadSession', async (_, provider: AgentProvider, id: string, revision?: string) => {
+  ipcMain.handle('agent:loadSession', async (_, provider: AgentProvider, id: string, revision?: string, changesOnly?: boolean) => {
     const readState = unreadState(provider, id); // Captured before loading: never acknowledge a later unseen reply.
-    const snapshot = provider === 'codex' ? await loadCodexChat(id, revision) : await loadAgentSessionAsync(provider, id, revision);
+    const snapshot = provider === 'codex' ? await loadCodexChat(id, revision) : await loadAgentSessionAsync(provider, id, revision, changesOnly === true);
     const key = `${provider}:${snapshot.sessionId ?? id}`;
     const canStop = canStopAgentSession(key);
-    interruptedSessions.observe(key, Math.max(0, ...snapshot.messages.filter(m => m.role === 'user').map(m => m.timestamp)));
+    interruptedSessions.observe(key, snapshot.lastUserAt ?? snapshot.messages.reduce((at, m) => m.role === 'user' ? Math.max(at, m.timestamp) : at, 0));
     return { ...snapshot, canStop, interrupted: !snapshot.running && !canStop ? interruptedSessions.read(key) : undefined, readState: { ...readState, key: `${provider}:${snapshot.sessionId ?? id}` } };
   });
   const stopWatching = watchAgentSessions(provider => {

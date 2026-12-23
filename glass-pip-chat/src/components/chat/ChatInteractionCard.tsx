@@ -1,5 +1,6 @@
+import { SpinIcon } from '@/components/ui/spinner';
 import { useState } from 'react';
-import { Check, CircleHelp, Clock, LoaderCircle, ShieldCheck, X } from 'lucide-react';
+import { Check, CircleHelp, Clock, ShieldCheck, X } from 'lucide-react';
 import type { InteractionHistory } from '../../../electron/devices/interactions';
 import type { ApprovalAnswer } from '../../../electron/watch/approvals';
 
@@ -53,7 +54,7 @@ export default function ChatInteractionCard({ request, onAnswer }: ChatInteracti
         {request.desktopOnly && <p className="mt-2 text-[10px] text-muted-foreground">Private answer · desktop only · value is not saved in history</p>}
         <div className="mt-3 flex flex-wrap gap-2">
           {request.actions.map(action => <button key={action.value} type="button" disabled={sending || expired || (['submit', 'submitForSession', 'submitAlways'].includes(action.value) && invalid)} onClick={() => void decide(action.value)} className={`min-h-8 rounded-full px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${['accept', 'acceptForSession', 'submit', 'submitForSession', 'submitAlways'].includes(action.value) ? 'bg-foreground text-background hover:opacity-85' : 'border border-border bg-white/[0.03] hover:bg-white/10'}`}>{action.label}</button>)}
-          {sending && <span className="flex items-center gap-1 text-xs text-muted-foreground"><LoaderCircle className="size-3 animate-spin" />Sending…</span>}
+          {sending && <span className="flex items-center gap-1 text-xs text-muted-foreground"><SpinIcon className="size-3" />Sending…</span>}
         </div>
         {error && <p role="alert" className="mt-2 text-xs text-amber-200 [overflow-wrap:anywhere]">{error}</p>}
       </> : <>

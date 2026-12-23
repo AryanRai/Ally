@@ -4,9 +4,9 @@ import type { Message } from '@/types/chat';
 import type { ChatsApi } from './useChats';
 import { isDeviceProtocolTitle } from '../../electron/agent/chatTitle';
 
-export function sessionMessages(sessionId: string, messages: AgentHistoryMessage[]): Message[] {
+export function sessionMessages(sessionId: string, messages: AgentHistoryMessage[], from = 0): Message[] {
   return messages.map((m, i) => ({
-    id: `${m.role}-${sessionId}-${i}`,
+    id: `${m.role}-${sessionId}-${from + i}`,
     role: m.role, content: m.content, timestamp: m.timestamp,
     metadata: m.segments || m.images || m.usage ? { segments: m.segments, images: m.images, usage: m.usage } : undefined,
   }));
@@ -39,12 +39,14 @@ export function useSessionSync(chats: ChatsApi, locallyRunning: boolean, onContr
     let disposed = false;
     let inFlight = false;
     let revision: string | undefined;
+    let history: Message[] = [];
     const refresh = async () => {
       if (disposed || inFlight) return;
       inFlight = true;
       try {
-        const snapshot = await api.loadSession(provider, sessionId, revision);
+        const snapshot = await api.loadSession(provider, sessionId, revision, true);
         if (disposed) return;
+        if (snapshot.keep && snapshot.keep > history.length) { revision = undefined; return; } // Out of step: load it whole next time.
         revision = snapshot.revision;
         const title = latest.current.activeChat?.title;
         if (snapshot.title && title && isDeviceProtocolTitle(title)) latest.current.rename(chatId, snapshot.title);
@@ -52,7 +54,13 @@ export function useSessionSync(chats: ChatsApi, locallyRunning: boolean, onContr
         control.current?.({ token: snapshot.interrupted?.token, canStop: !!snapshot.canStop });
         const resolved = snapshot.sessionId ?? sessionId;
         if (resolved !== sessionId) latest.current.setAgent(chatId, { provider, sessionId: resolved, originalSessionId: snapshot.originalSessionId ?? sessionId, cwd: snapshot.cwd });
-        if (!snapshot.unchanged) latest.current.syncAgentSession(chatId, provider, resolved, sessionMessages(resolved, snapshot.messages), snapshot.cwd);
+        if (!snapshot.unchanged) {
+          const keep = snapshot.keep ?? 0;
+          const added = sessionMessages(resolved, snapshot.messages, keep);
+          history = keep ? [...history.slice(0, keep), ...added] : added;
+          if (keep) latest.current.syncAgentSession(chatId, provider, resolved, history, snapshot.cwd, keep);
+          else latest.current.syncAgentSession(chatId, provider, resolved, history, snapshot.cwd);
+        }
         // Receipts are issued after the reply has reached React, only in a visible,
         // focused reader. Merely fetching history or leaving a chat selected is not reading.
         if ((!latest.current.selectionRestored || readerEngaged.current) && !snapshot.running && snapshot.readState?.unread && document.visibilityState === 'visible' && document.hasFocus()) {

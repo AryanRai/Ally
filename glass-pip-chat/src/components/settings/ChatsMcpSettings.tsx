@@ -1,5 +1,5 @@
+import { SpinIcon } from '@/components/ui/spinner';
 import { useEffect, useState } from 'react';
-import { LoaderCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type AppState = { claude: boolean | null; codex: boolean | null; antigravity?: boolean | null };
@@ -72,7 +72,7 @@ export default function ChatsMcpSettings({ muted, box }: { muted: string; box: s
             Remove
           </button>
         )}
-        {busy && <LoaderCircle className="size-3 animate-spin" />}
+        {busy && <SpinIcon className="size-3" />}
       </div>
       <p className={cn('text-[11px] leading-snug', muted)}>
         Dots and Claude Duet can use Ally’s cloud connector to search, read and message these chats while this computer and Ally are online.

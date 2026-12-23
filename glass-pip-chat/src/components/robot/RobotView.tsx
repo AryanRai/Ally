@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Spinner } from '@/components/ui/spinner';
 import { GlassIconButton, GlassSlider } from '@/components/liquid-glass/ally';
-import { floorInPicture, type RobotFeed, type RobotView as View } from '../../../electron/robotWatch/feed';
+import { floorInPicture, viewAt, type RobotFeed, type RobotView as View } from '../../../electron/robotWatch/feed';
 import type { RobotWatch } from '@/hooks/useRobotWatch';
+import LiveCamera from './LiveCamera';
 import { RobotIcon } from './RobotIcon';
 import { LiveDot } from './RobotLive';
 import RobotPicker from './RobotPicker';
@@ -19,18 +20,28 @@ function Camera({ watch, feed, view }: { watch: RobotWatch; feed: RobotFeed; vie
     const video = ref.current;
     if (!video) return;
     video.playbackRate = speed;
-    if (Math.abs(video.currentTime - now) > (playing ? 0.35 * speed : 0.05)) video.currentTime = now;
-    if (playing && video.paused) void video.play().catch(() => {});
-    if (!playing && !video.paused) video.pause();
+    // The last steps can come after the last picture. Playing an ended video would start it again.
+    const length = video.duration || Infinity, running = playing && now < length;
+    if (Math.abs(video.currentTime - Math.min(now, length)) > (running ? 0.35 * speed : 0.05)) video.currentTime = Math.min(now, length);
+    if (running && video.paused) void video.play().catch(() => {});
+    if (!running && !video.paused) video.pause();
   }, [now, playing, speed, videoUrl]);
-  const goal = (videoUrl || playing) && feed.camera && view.pose && view.target && floorInPicture(feed.camera, view.pose, view.target);
+  // Live pictures are a few seconds behind the steps, so the target is marked for the moment in the picture
+  const [picture, setPicture] = useState<{ id: string; t: number }>();
+  const moving = watch.streaming && !videoUrl && picture?.id === feed.id;
+  const then = moving && feed.camera ? viewAt(feed, picture.t) : view;
+  const goal = (videoUrl || playing) && feed.camera && then.pose && then.target && floorInPicture(feed.camera, then.pose, then.target);
+  const note = playing || videoUrl ? '' : feed.filming ? (feed.ended ? 'Making the video…' : 'Paused. You can watch it all when the run ends.') : feed.video ? 'Loading the video…' : pictureUrl ? 'Only the newest picture of this run was kept' : '';
   return (
     <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-black/50">
       {videoUrl ? <video ref={ref} src={videoUrl} muted playsInline preload="auto" className="size-full object-cover" aria-label="Robot head camera" />
-        : pictureUrl ? <img src={pictureUrl} alt="Newest picture from the robot" className={cn('size-full object-cover', !playing && 'opacity-40')} />
-        : <p className="grid size-full place-items-center text-xs text-foreground/50">{feed.video ? 'Loading camera…' : feed.live ? 'No picture yet' : 'No camera in this recording'}</p>}
+        : <>
+          {watch.streaming && <LiveCamera key={feed.id} id={feed.id} playing={playing} visible={moving} onPicture={t => setPicture(old => old?.id === feed.id && !feed.camera ? old : { id: feed.id, t })} />}
+          {!moving && (pictureUrl ? <img src={pictureUrl} alt="Newest picture from the robot" className={cn('size-full object-cover', !playing && 'opacity-40')} />
+            : <p className="grid size-full place-items-center text-xs text-foreground/50">{feed.video ? 'Loading camera…' : feed.live ? 'No picture yet' : 'No camera in this recording'}</p>)}
+        </>}
       <span className={cn('absolute left-2 top-2 flex items-center gap-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[10px]', status === 'No signal' ? 'text-amber-200' : 'text-teal-200')}>{feed.live && <LiveDot />}{feed.robot} · {status}{feed.machine && ` · ${feed.machine}`}</span>
-      {!videoUrl && pictureUrl && !playing && <span className="absolute inset-x-0 bottom-2 text-center text-[10px] text-foreground/70">Only the newest picture of this run is kept</span>}
+      {note && <span className="absolute inset-x-0 bottom-2 text-center text-[10px] text-foreground/70">{note}</span>}
       {goal && (
         <div className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2" style={{ left: `${goal.u * 100}%`, top: `${goal.v * 100}%` }} aria-label={`Heading here, ${goal.distance.toFixed(1)} metres`}>
           <span className="absolute -inset-2 animate-ping rounded-full border border-sky-300/60" />

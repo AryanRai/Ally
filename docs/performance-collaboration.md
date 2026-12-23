@@ -115,3 +115,23 @@ Causes and fixes:
 - Renderer (`src/components/glow/orbs/AgentAvatar.tsx`): the 36-cell shadowBlur canvas ran at display rate in two places. It is capped at ~30 fps (its fastest oscillation has a 1.6 s period, so visually identical) and pauses offscreen, in addition to hidden/tutor.
 
 Follow-ups not done: incremental loads for actively written huge Claude transcripts (a live chat still re-parses its whole file when it changes); `warmActivityTitle` in `watch/bridge.ts` loads full histories for titles; the robot avatar web component (third-party `agent-robot-avatar`) animates at display rate while awake.
+
+## Slow chats pass - 22 December 2026 (Claude)
+
+Bench: the production window build with a real 134 MB Claude chat (320 messages) growing by one line a second for 20 s, old and new alternated three times, thread CPU time (wall time was too noisy on this PC).
+
+| | Before | After |
+| --- | --- | --- |
+| Window main thread, reply running | 12.2-12.5 s of 20 s | 6.3-6.4 s |
+| Freezes over 50 ms in 20 s | 18-20, up to 347 ms | 0-3, up to 53 ms |
+| Refreshes that kept up | 14 | 31 |
+| 585 MB chat, main process | 4.7 s, then no messages (over the 512 MB string limit); 2.3-2.9 s per refresh | 5.4 s once, then 1-22 ms per refresh |
+
+Causes and fixes:
+- `electron/agent/claudeTranscript.ts`: Claude transcripts are read by appended bytes and only conversation lines are parsed. `loadSession(..., changesOnly)` returns the messages after the first `keep`; `useSessionSync` joins them on and `ChatManager.syncAgentSession` compares only from there. Codex, Antigravity and Grok still load whole histories.
+- `ChatManager.saveSoon`: a refreshed transcript is saved at most once a minute and on hide/close, since a save writes every chat. User edits still save at once.
+- `src/lib/calmFrames.ts`: orbs and glows share one 30 fps clock. Skipping inside a requestAnimationFrame loop does not help: asking for the frame already updates the whole window. The steady panel glow runs at ~15 fps.
+- `src/components/ui/spinner.tsx`: Chrome cannot offload a transform on an svg, so each `animate-spin` icon updated the window at display rate. Use `SpinIcon`, never `animate-spin` on an icon.
+- `src/components/ai-elements/conversation.tsx`: auto-scroll jumps instead of gliding, ends within a pixel of the bottom (at fractional display scaling it otherwise retries forever), and the scroll area has its own layer.
+
+Tried and left out: `content-visibility: auto` on messages (little gain, approximate scroll heights).

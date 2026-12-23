@@ -63,6 +63,10 @@ export interface AgentSessionSnapshot {
   messages: AgentHistoryMessage[];
   revision: string;
   unchanged?: boolean;
+  /** Set when asked for changes only: `messages` replaces everything after the first `keep` messages */
+  keep?: number;
+  /** When the user last wrote, also when `messages` holds only the changes */
+  lastUserAt?: number;
   /** Mid-turn in another app (Claude Code / Codex), judged from the transcript */
   running?: boolean;
 }

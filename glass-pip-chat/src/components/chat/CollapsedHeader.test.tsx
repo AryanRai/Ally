@@ -33,7 +33,7 @@ describe('collapsed live reader', () => {
   });
 
   it('shows only the robot in a robot chat: no input, messages, capture toggles or model picker', () => {
-    render(<CollapsedHeader {...props} messages={[user, reply]} chatTitle="Old chat" robotRun={{ title: <b>Find the stove</b>, view: <p>Walking 3 m</p> }} />);
+    render(<CollapsedHeader {...props} messages={[user, reply]} chatTitle="Old chat" page={{ title: <b>Find the stove</b>, view: <p>Walking 3 m</p> }} />);
     expect(screen.getByText('Find the stove')).toBeInTheDocument();
     expect(screen.getByText('Walking 3 m')).toBeInTheDocument();
     expect(screen.queryByLabelText('Message Ally')).not.toBeInTheDocument();

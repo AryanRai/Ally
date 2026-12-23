@@ -1,64 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { ArrowUp, Phone } from 'lucide-react';
-import type { ThreadEntry } from '../../../electron/chief/thread';
 import AgentPresence from '@/components/glow/AgentPresence';
 import { GlassIconButton } from '@/components/liquid-glass/ally';
 import { EngineDot } from '@/components/EngineTag';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
+import { useChief } from './ChiefProvider';
 
-const POLL_MS = 2000;
 const TASK: Record<string, string> = { running: 'working', done: 'done', failed: 'failed', stopped: 'stopped' };
-const plain = (error: unknown) => (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '');
 const minutes = (ms: number) => ms < 60_000 ? 'under a minute' : `${Math.round(ms / 60_000)} min`;
 
 /** One conversation with Ally, typed or spoken, the same one the phone shows. */
-export default function ChiefChat({ off, talk, onOpenChat }: {
-  /** Why messages cannot be sent right now */
-  off?: string;
+export default function ChiefChat({ talk, onOpenChat }: {
   talk: { on: boolean; listening: boolean; toggle: () => void };
   onOpenChat: (chatId: string) => void;
 }) {
-  const chief = window.pip?.chief, call = window.pip?.call;
-  const [entries, setEntries] = useState<ThreadEntry[]>([]);
-  const [draft, setDraft] = useState('');
-  const [sent, setSent] = useState<{ text: string; after: number }[]>([]);
-  const [reply, setReply] = useState('');
-  const [waiting, setWaiting] = useState(false);
-  const [error, setError] = useState('');
+  const { off, entries, draft, setDraft, sent, reply, waiting, error, send: post } = useChief();
   const list = useRef<HTMLDivElement>(null);
   const near = useRef(true);
-
-  const load = useCallback(async () => {
-    const next = await chief?.thread?.().catch(() => undefined);
-    if (!next) return;
-    setEntries(old => old.length === next.length && JSON.stringify(old.at(-1)) === JSON.stringify(next.at(-1)) && !next.some((e, i) => e.kind === 'task' && JSON.stringify(e) !== JSON.stringify(old[i])) ? old : next);
-    // A line is shown at once, and only until the saved conversation has it
-    setSent(old => old.filter(line => !next.some(e => e.kind === 'message' && e.role === 'user' && e.at >= line.after && e.text === line.text.replace(/\s+/g, ' '))));
-  }, [chief]);
-  useEffect(() => { void load(); const timer = setInterval(load, POLL_MS); return () => clearInterval(timer); }, [load]);
-  useEffect(() => call?.onTyped?.(event => {
-    if (event.type === 'transcript' && event.role === 'assistant') { setWaiting(false); setReply(text => text + String(event.text ?? '')); }
-    else if (event.type === 'turn_complete') void load().then(() => { setReply(''); setWaiting(false); });
-    else if (event.type === 'error') { setError(String(event.error ?? 'Ally could not answer.')); setWaiting(false); }
-    else if (event.type === 'ended') {
-      setWaiting(false);
-      if (typeof event.unsent === 'string') { const unsent = event.unsent; setSent([]); setDraft(text => text || unsent); }
-      void load().then(() => setReply(''));
-    }
-  }), [call, load]);
   useEffect(() => { if (near.current && list.current) list.current.scrollTop = list.current.scrollHeight; }, [entries, sent, reply, waiting]);
-
-  const send = async () => {
-    const text = draft.trim();
-    if (!text || off || !call?.text) return;
-    const line = { text, after: Date.now() - 1000 };
-    near.current = true;
-    setDraft(''); setError(''); setWaiting(!talk.on); setSent(old => [...old, line]);
-    try { await call.text(text); } catch (e) {
-      setError(plain(e)); setWaiting(false); setSent(old => old.filter(l => l !== line)); setDraft(current => current || text);
-    }
-  };
+  const send = () => { near.current = true; return post(); };
 
   const bubble = (key: string, mine: boolean, text: string) => (
     <div key={key} className={cn('flex', mine && 'justify-end')}>

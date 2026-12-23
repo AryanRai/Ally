@@ -1,5 +1,6 @@
+import { SpinIcon } from '@/components/ui/spinner';
 import { memo, useEffect, useRef, useState } from 'react';
-import { LoaderCircle, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { EngineDot } from '@/components/EngineTag';
 import type { AgentProvider } from '@/types/agent';
@@ -102,7 +103,7 @@ function ChatSearch({ search, onOpen, onActiveChange, focusRequest, onFocused }:
     <>
       <div className="shrink-0 px-2 pb-1">
         <label className="flex items-center gap-2 rounded-md border border-white/10 bg-white/[0.04] px-2.5 py-1.5 focus-within:border-white/25">
-          {loading ? <LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin text-foreground/45" /> : <Search aria-hidden="true" className="size-3.5 shrink-0 text-foreground/45" />}
+          {loading ? <SpinIcon className="size-3.5 text-foreground/45" /> : <Search aria-hidden="true" className="size-3.5 shrink-0 text-foreground/45" />}
           <input
             ref={inputRef}
             type="search"

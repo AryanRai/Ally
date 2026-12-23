@@ -194,7 +194,8 @@ export interface PipAPI {
     onSelection: (callback: (state: import('../../electron/agent/selection').SelectionSnapshot) => void) => () => void;
     readStates: (keys?: string[]) => Promise<{ key: string; revision: string; unread: boolean; hidden?: boolean }[]>;
     markRead: (provider: AgentProvider, id: string, revision: string) => Promise<boolean>;
-    loadSession: (provider: AgentProvider, id: string, revision?: string) => Promise<import('../../electron/agent/types').AgentSessionSnapshot>;
+    /** `changesOnly`: may return just the messages after the first `keep` since `revision` */
+    loadSession: (provider: AgentProvider, id: string, revision?: string, changesOnly?: boolean) => Promise<import('../../electron/agent/types').AgentSessionSnapshot>;
     liveStudyReply?: (key: string) => Promise<import('../../electron/watch/liveStudyReply').LiveStudyReply | null>;
     onLiveStudyReply?: (callback: (reply: import('../../electron/watch/liveStudyReply').LiveStudyReply) => void) => () => void;
     /** Claude Code sign-in state, verified with a real request */
@@ -216,6 +217,7 @@ export interface PipAPI {
     live(): Promise<{ runs: import('../../electron/robotWatch/feed').RobotFeedInfo[]; issue: string }>;
     more(id: string, offset: number): Promise<import('../../electron/robotWatch/feed').RobotMore>;
     picture(id: string, shown?: number): Promise<{ at: number; bytes: Uint8Array } | null>;
+    clips(id: string, after: number): Promise<import('../../electron/robotWatch/feed').RobotClips | null>;
     /** The Chief or an agent was asked to put a run on screen */
     onShow(callback: (id: string) => void): () => void;
   };

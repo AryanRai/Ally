@@ -10,6 +10,12 @@ let mediaChange: () => void;
 let resize: () => void;
 let height = 540;
 
+// Frames are handed out by advance(); the shared clock has its own tests.
+vi.mock('@/lib/calmFrames', () => ({
+  requestCalmFrame: (cb: FrameRequestCallback) => { frames.set(++nextFrame, cb); return nextFrame; },
+  cancelCalmFrame: (id: number) => { frames.delete(id); },
+}));
+
 function advance(ms: number, step = 1000 / 60) {
   const end = now + ms;
   while (now < end) {
@@ -24,8 +30,6 @@ beforeEach(() => {
   now = 0; nextFrame = 0; reduced = false; height = 540; frames = new Map();
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: 440, height } as DOMRect));
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => { frames.set(++nextFrame, cb); return nextFrame; });
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => frames.delete(id));
   vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { resize = cb; } observe() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ get matches() { return reduced; }, addEventListener: (_: string, cb: () => void) => { mediaChange = cb; }, removeEventListener() {} }));
 });

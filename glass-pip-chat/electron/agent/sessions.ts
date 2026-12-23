@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { extractImages, stringifyToolOutput } from './parsers.js';
 import { HistoryBuilder, fileRevision, readJsonlSync as readJsonl, readJsonlAsync } from './historyBuilder.js';
+import { readClaudeTranscript, type ClaudeState } from './claudeTranscript.js';
 import { listAntigravityChats, listAntigravitySessions, loadAntigravitySession, loadAntigravitySessionAsync } from './antigravitySessions.js';
 import { listGrokSessions, loadGrokSession, loadGrokSessionAsync } from './grokSessions.js';
 import { claudeActivityAt, claudeTurnPending, codexRolloutPending, isRunning } from './sessionActivity.js';
@@ -68,25 +69,6 @@ function claudeSessionFiles(): Array<{ file: string; mtime: number }> {
       if (!n.endsWith('.jsonl')) continue;
       const file = path.join(dir, n);
       try { files.push({ file, mtime: fs.statSync(file).mtimeMs }); } catch { /* raced */ }
-    }
-  }
-  return files.sort((a, b) => b.mtime - a.mtime);
-}
-
-/** Non-blocking variant of claudeSessionFiles for the interactive load path. */
-async function claudeSessionFilesAsync(): Promise<Array<{ file: string; mtime: number }>> {
-  const root = claudeProjectsDir();
-  const files: Array<{ file: string; mtime: number }> = [];
-  let dirs: string[] = [];
-  try { dirs = await fsp.readdir(root); } catch { return files; }
-  for (const d of dirs) {
-    const dir = path.join(root, d);
-    let names: string[] = [];
-    try { names = await fsp.readdir(dir); } catch { continue; }
-    for (const n of names) {
-      if (!n.endsWith('.jsonl')) continue;
-      const file = path.join(dir, n);
-      try { files.push({ file, mtime: (await fsp.stat(file)).mtimeMs }); } catch { /* raced */ }
     }
   }
   return files.sort((a, b) => b.mtime - a.mtime);
@@ -391,16 +373,37 @@ export function loadAgentSession(provider: AgentProvider, id: string, previousRe
   return { ...(provider === 'claude' ? rebuildClaudeHistory(records) : rebuildCodexHistory(records)), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0, revision, running: isRunning(pending, lastActivity) };
 }
 
+/** The newest file of one Claude chat. A chat moved to another folder can leave its old copy behind. */
+async function findClaudeFile(id: string): Promise<string> {
+  const root = claudeProjectsDir();
+  const found = await Promise.all((await fsp.readdir(root).catch(() => [] as string[])).map(async dir => {
+    const file = path.join(root, dir, `${id}.jsonl`);
+    return fsp.stat(file).then(stat => ({ file, mtime: stat.mtimeMs }), () => null);
+  }));
+  const newest = found.reduce((best, f) => (f && (!best || f.mtime > best.mtime) ? f : best), null);
+  if (!newest) throw new Error(`claude session ${id} not found`);
+  return newest.file;
+}
+
+async function loadClaudeSession(id: string, previousRevision?: string, changesOnly = false): Promise<AgentSessionSnapshot> {
+  const view = await readClaudeTranscript(await findClaudeFile(id), applyClaudeRecord, changesOnly ? previousRevision : undefined);
+  const { revision, messages, cwd, createdAt, keep } = view;
+  const running = isRunning(claudeTurnPending([view.lastTurn]), claudeActivityAt([view.lastActivity], view.mtimeMs));
+  if (revision === previousRevision) return { revision, unchanged: true, messages: [], running };
+  if (!view.lastTurn && !createdAt) return { revision: previousRevision ?? '', unchanged: true, messages: [] };
+  const lastUserAt = messages.reduce((at, m) => m.role === 'user' ? Math.max(at, m.timestamp) : at, 0);
+  return { cwd, createdAt, revision, running, lastUserAt, messages: keep ? messages.slice(keep) : [...messages], ...(keep ? { keep } : {}) };
+}
+
 /** Non-blocking loadAgentSession: async file walks and reads, chunked parsing
  *  that yields to the event loop. Interactive callers (chat open, unread,
  *  bridge, perception) should prefer this so loading a large transcript never
  *  freezes the window. Keep the logic mirrored with the sync version above. */
-export async function loadAgentSessionAsync(provider: AgentProvider, id: string, previousRevision?: string): Promise<AgentSessionSnapshot> {
+export async function loadAgentSessionAsync(provider: AgentProvider, id: string, previousRevision?: string, changesOnly = false): Promise<AgentSessionSnapshot> {
   if (provider === 'antigravity') return loadAntigravitySessionAsync(id, previousRevision);
   if (provider === 'grok') return loadGrokSessionAsync(id, previousRevision);
-  const files = provider === 'claude'
-    ? (await claudeSessionFilesAsync()).filter(f => path.basename(f.file, '.jsonl') === id).map(f => f.file)
-    : (await codexRolloutFilesAsync()).get(id) ?? [];
+  if (provider === 'claude') return loadClaudeSession(id, previousRevision, changesOnly);
+  const files = (await codexRolloutFilesAsync()).get(id) ?? [];
   if (!files.length) throw new Error(`${provider} session ${id} not found`);
   const revision = fileRevision(files);
   const lastWrite = Math.max(...files.map(f => { try { return fs.statSync(f).mtimeMs; } catch { return 0; } }));
@@ -414,13 +417,13 @@ export async function loadAgentSessionAsync(provider: AgentProvider, id: string,
     asyncSnapshots.delete(key); asyncSnapshots.set(key, reused);
     return { ...reused.snapshot, messages: [...reused.snapshot.messages], revision, running: isRunning(reused.pending, reused.lastActivity) };
   }
-  const records = provider === 'codex' ? mergeSessionRecords(await Promise.all(files.map(readJsonlAsync))) : await readJsonlAsync(files[0]);
+  const records = mergeSessionRecords(await Promise.all(files.map(readJsonlAsync)));
   if (!records.length) return { revision: previousRevision ?? '', unchanged: true, messages: [] };
-  const pending = provider === 'claude' ? claudeTurnPending(records) : codexRolloutPending(records);
-  const lastActivity = provider === 'claude' ? claudeActivityAt(records, lastWrite) : lastWrite;
+  const pending = codexRolloutPending(records);
+  const lastActivity = lastWrite;
   if (pendingByRevision.size > 50) pendingByRevision.clear();
   pendingByRevision.set(revision, { pending, lastActivity });
-  const snapshot = { ...(provider === 'claude' ? rebuildClaudeHistory(records) : await rebuildCodexHistoryAsync(records)), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0 };
+  const snapshot = { ...await rebuildCodexHistoryAsync(records), createdAt: records.map(r => Date.parse(r.timestamp)).find(t => Number.isFinite(t) && t > 0) ?? 0 };
   asyncSnapshots.delete(key); asyncSnapshots.set(key, { revision, pending, lastActivity, snapshot });
   while (asyncSnapshots.size > 12) asyncSnapshots.delete(asyncSnapshots.keys().next().value!);
   return { ...snapshot, messages: [...snapshot.messages], revision, running: isRunning(pending, lastActivity) };
@@ -428,39 +431,43 @@ export async function loadAgentSessionAsync(provider: AgentProvider, id: string,
 const asyncSnapshots = new Map<string, { revision: string; pending: boolean; lastActivity: number; snapshot: { cwd?: string; createdAt: number; messages: AgentHistoryMessage[] } }>();
 
 export function rebuildClaudeHistory(records: any[]): { cwd?: string; messages: AgentHistoryMessage[] } {
-  const b = new HistoryBuilder();
-  let cwd: string | undefined;
-  for (const l of records) {
-    if (l.isSidechain || (l.type !== 'user' && l.type !== 'assistant')) continue;
-    if (l.cwd) cwd = l.cwd; // latest folder, so turns run where the session now lives
-    const ts = Date.parse(l.timestamp) || Date.now();
-    const content = l.message?.content;
-    if (l.type === 'user') {
-      if (Array.isArray(content) && content.some((c: any) => c.type === 'tool_result')) {
-        for (const c of content) {
-          if (c.type === 'tool_result') b.toolEnd(c.tool_use_id, stringifyToolOutput(c.content), !!c.is_error, ts, extractImages(c.content));
-        }
-      } else if (!l.isMeta) {
-        const text = firstUserText(content);
-        const images = extractImages(content);
-        if (text || images.length) b.user(text, ts, images);
-      }
-    } else if (Array.isArray(content)) {
+  const state: ClaudeState = { builder: new HistoryBuilder(), createdAt: 0 };
+  for (const record of records) applyClaudeRecord(state, record);
+  return { cwd: state.cwd, messages: state.builder.snapshot() };
+}
+
+/** Adds one transcript line to the conversation. */
+function applyClaudeRecord(state: ClaudeState, l: any) {
+  if (!l || l.isSidechain || (l.type !== 'user' && l.type !== 'assistant')) return;
+  const b = state.builder;
+  if (l.type === 'assistant' || !l.isMeta) state.lastTurn = l;
+  if (!l.isMeta) state.lastActivity = l;
+  if (l.cwd) state.cwd = l.cwd; // latest folder, so turns run where the session now lives
+  const ts = Date.parse(l.timestamp) || Date.now();
+  const content = l.message?.content;
+  if (l.type === 'user') {
+    if (Array.isArray(content) && content.some((c: any) => c.type === 'tool_result')) {
       for (const c of content) {
-        if (c.type === 'text' && c.text) b.text(c.text, ts, { itemId: l.message.id ?? l.uuid });
-        else if (c.type === 'thinking' && c.thinking) b.thinking(c.thinking, ts);
-        else if (c.type === 'tool_use') b.toolStart(c.id, c.name, c.input, ts);
+        if (c.type === 'tool_result') b.toolEnd(c.tool_use_id, stringifyToolOutput(c.content), !!c.is_error, ts, extractImages(c.content));
       }
-      const u = l.message.usage;
-      if (u) b.usage(l.message.id ?? l.uuid ?? String(ts), {
-        inputTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
-        outputTokens: u.output_tokens,
-        cachedTokens: u.cache_read_input_tokens,
-      }, ts);
+    } else if (!l.isMeta) {
+      const text = firstUserText(content);
+      const images = extractImages(content);
+      if (text || images.length) b.user(text, ts, images);
     }
+  } else if (Array.isArray(content)) {
+    for (const c of content) {
+      if (c.type === 'text' && c.text) b.text(c.text, ts, { itemId: l.message.id ?? l.uuid });
+      else if (c.type === 'thinking' && c.thinking) b.thinking(c.thinking, ts);
+      else if (c.type === 'tool_use') b.toolStart(c.id, c.name, c.input, ts);
+    }
+    const u = l.message.usage;
+    if (u) b.usage(l.message.id ?? l.uuid ?? String(ts), {
+      inputTokens: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+      outputTokens: u.output_tokens,
+      cachedTokens: u.cache_read_input_tokens,
+    }, ts);
   }
-  b.flush();
-  return { cwd, messages: b.messages };
 }
 
 export function rebuildCodexHistory(records: any[]) {

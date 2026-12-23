@@ -1,5 +1,6 @@
+import { SpinIcon } from '@/components/ui/spinner';
 import { Ref, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
-import { Clipboard, Cpu, FolderOpen, Lasso, LoaderCircle, ArrowUp, Play, Plus, Square, Eye, ShieldCheck, ShieldAlert, ImagePlus, Paperclip, Monitor, FileText, X } from 'lucide-react';
+import { Clipboard, Cpu, FolderOpen, Lasso, ArrowUp, Play, Plus, Square, Eye, ShieldCheck, ShieldAlert, ImagePlus, Paperclip, Monitor, FileText, X } from 'lucide-react';
 import { PromptInput, PromptInputSubmit, PromptInputTextarea } from '@/components/ai-elements/prompt-input';
 import {
   DropdownMenu,
@@ -222,7 +223,7 @@ export default function ChatInput({
       <AuroraGlow active={glowing} colors={colors} />
 
       <div className="relative z-10 flex flex-col gap-1.5">
-        {isTyping && <div role="status" className="flex min-w-0 items-center gap-1.5 px-2 text-xs text-foreground/70"><LoaderCircle aria-hidden="true" className="size-3.5 shrink-0 animate-spin" /><span className="truncate" title={workingStatus}>{workingStatus}</span></div>}
+        {isTyping && <div role="status" className="flex min-w-0 items-center gap-1.5 px-2 text-xs text-foreground/70"><SpinIcon className="size-3.5" /><span className="truncate" title={workingStatus}>{workingStatus}</span></div>}
 
         <PromptInput onSubmit={() => send(isTyping ? 'queue' : undefined)} className={BARE_GROUP}>
           <ComposerBar

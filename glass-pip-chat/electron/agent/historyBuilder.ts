@@ -69,11 +69,22 @@ export class HistoryBuilder {
     else exec.result = output.slice(0, 4000);
   }
 
+  private finish(message: AgentHistoryMessage | null) {
+    if (!message) return;
+    if (!message.segments!.some(s => s.type !== 'text' || s.itemId || s.phase)) delete message.segments;
+    if (message.content || message.segments) return message;
+  }
+
+  /** The conversation so far, without ending the reply being written. Messages in `messages` are final. */
+  snapshot(): AgentHistoryMessage[] {
+    const last = this.finish(this.current && { ...this.current,
+      segments: this.current.segments!.map(s => s.type === 'tool' ? { ...s, toolExecution: { ...s.toolExecution } } : { ...s }) } as AgentHistoryMessage | null);
+    return last ? [...this.messages, last] : [...this.messages];
+  }
+
   flush() {
-    if (this.current) {
-      if (!this.current.segments!.some(s => s.type !== 'text' || s.itemId || s.phase)) delete this.current.segments;
-      if (this.current.content || this.current.segments) this.messages.push(this.current);
-    }
+    const done = this.finish(this.current);
+    if (done) this.messages.push(done);
     this.current = null;
     this.usageByMessage.clear();
     this.tools.clear();
@@ -108,17 +119,31 @@ export function readJsonlSync(file: string): any[] {
   return out;
 }
 
+const READ_CHUNK = 1024 * 1024;
+
 /** Async JSONL reader that yields every 1024 lines so large transcripts don't block the event loop. */
 export async function readJsonlAsync(file: string): Promise<any[]> {
   const out: any[] = [];
-  let text: string;
-  try { text = await fsp.readFile(file, 'utf8'); } catch { return out; }
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    try { out.push(JSON.parse(line)); } catch { /* partial line */ }
-    if ((i & 1023) === 1023) await yieldToIO();
-  }
+  const add = (line: Buffer) => { if (line.length) try { out.push(JSON.parse(line.toString('utf8'))); } catch { /* blank or partial line */ } };
+  let handle: fsp.FileHandle;
+  try { handle = await fsp.open(file); } catch { return out; }
+  try {
+    // In pieces: a file over 512 MB does not fit in one string.
+    let rest: Buffer[] = [], count = 0;
+    for (;;) {
+      const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(READ_CHUNK), 0, READ_CHUNK, null);
+      if (!bytesRead) break;
+      const chunk = buffer.subarray(0, bytesRead);
+      let from = 0;
+      for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, from)) {
+        const part = chunk.subarray(from, end);
+        add(rest.length ? Buffer.concat([...rest, part]) : part);
+        rest = []; from = end + 1;
+        if ((++count & 1023) === 0) await yieldToIO();
+      }
+      if (from < chunk.length) rest.push(chunk.subarray(from));
+    }
+    add(Buffer.concat(rest));
+  } catch { /* Keep what was read. */ } finally { await handle.close().catch(() => {}); }
   return out;
 }

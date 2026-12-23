@@ -2,7 +2,7 @@ import { useDiscoveryReadStates } from '@/hooks/useUnreadChats';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import AgentPresence from '@/components/glow/AgentPresence';
-import { ChevronRight, Folder, LoaderCircle, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Phone, Play, Search, Square, SquarePen, Trash2 } from 'lucide-react';
+import { ChevronRight, Folder, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Phone, Play, Search, Square, SquarePen, Trash2 } from 'lucide-react';
 import ChatSearch, { desktopSearchChats, hasDesktopSearch, type ChatSearchHit, type SearchChats } from '@/components/ChatSearch';
 import {
   DropdownMenu,
@@ -18,7 +18,7 @@ import type { Chat } from '@/types/chat';
 import { AGENT_LABEL, type AgentProvider, type AgentSessionSummary } from '@/types/agent';
 import { EngineDot, EngineTag } from '@/components/EngineTag';
 import { LiveDot } from '@/components/robot/RobotLive';
-import { Spinner } from '@/components/ui/spinner';
+import { SpinIcon, Spinner } from '@/components/ui/spinner';
 import type { RobotFeedInfo } from '../../electron/robotWatch/feed';
 
 interface ChatSidebarProps {
@@ -271,7 +271,7 @@ function ChatRow({
         title={`${chat.title}\n${PROVIDER_TAG[chatEngine(chat)]}${chat.agent?.originalSessionId ? '\nContinues an original Codex chat; original history retained.' : ''}`}
       >
         <span className="block truncate">{chat.title || 'Untitled'}</span>
-        {workingStatus && <span role="status" className="mt-0.5 flex items-center gap-1 text-[10px] text-foreground/70"><LoaderCircle aria-hidden="true" className="size-3 shrink-0 animate-spin" /><span className="truncate">{workingStatus}</span></span>}
+        {workingStatus && <span role="status" className="mt-0.5 flex items-center gap-1 text-[10px] text-foreground/70"><SpinIcon className="size-3" /><span className="truncate">{workingStatus}</span></span>}
       </button>
       {unread && !workingStatus && <UnreadDot />}
       {!workingStatus && active && onResume && <button type="button" onClick={onResume} aria-label={`Resume ${chat.title || 'Untitled'}`} title="Resume response" className="mr-1 grid size-7 shrink-0 place-items-center rounded-full border border-white/15 bg-white/5 text-foreground/80 hover:bg-white/15"><Play aria-hidden="true" className="size-3" /></button>}
@@ -363,7 +363,7 @@ export default function ChatSidebar({
     const active = entry.kind === 'chat' ? entry.chat.id === activeChat : activeSession?.provider === entry.session.provider && activeSession.id === entry.session.id;
     return <button key={`${entry.kind}:${provider}:${item.id}`} type="button" aria-current={active ? 'true' : undefined} onClick={() => entry.kind === 'chat' ? onChatSelect(entry.chat.id) : onOpenAgentSession?.(entry.session)} className={cn('flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-white/[0.05]', active && 'bg-white/[0.09]')}>
       {!live && entryUnread(entry) && <UnreadDot />}
-      {live && <LoaderCircle aria-hidden="true" className="mt-0.5 size-3 shrink-0 animate-spin text-amber-200/70" />}
+      {live && <SpinIcon className="mt-0.5 size-3 text-amber-200/70" />}
       <span className="min-w-0 flex-1"><span className="block truncate text-[13px] text-foreground/85">{item.title || 'Untitled'}</span><span className="flex min-w-0 items-center gap-1.5 truncate text-[10px] text-foreground/40"><EngineDot provider={provider} />{tag(provider ?? 'unassigned', entry.kind === 'chat' ? entry.chat.agent?.api : entry.session.api)}{cwd ? ` · ${folderName(cwd)}` : ''}</span></span>
     </button>;
   };

@@ -5,9 +5,10 @@
  * Click to expand and see full content, easy to copy.
  */
 
+import { SpinIcon } from '@/components/ui/spinner';
 import { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Loader2, Check, X, Wrench, Brain, Copy, ChevronDown, ChevronUp } from 'lucide-react';
+import { Check, X, Wrench, Brain, Copy, ChevronDown, ChevronUp } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 /** Format a millisecond duration into a human-readable string. */
@@ -53,7 +54,7 @@ export function InlineToolIndicator({ tool, theme }: InlineToolIndicatorProps) {
     switch (tool.status) {
       case 'pending':
       case 'executing':
-        return <Loader2 className="w-3 h-3 animate-spin" />;
+        return <SpinIcon className="w-3 h-3" />;
       case 'success':
         return <Check className="w-3 h-3 text-green-400" />;
       case 'error':
@@ -544,7 +545,7 @@ export function InlineToolPill({ execution }: { execution: ToolExecution; theme?
         <span>{icon}</span>
         <span className="text-white/70">{label}</span>
         {isRunning && (
-          <Loader2 className="w-3 h-3 animate-spin text-white" />
+          <SpinIcon className="w-3 h-3 text-white" />
         )}
         {isSuccess && <Check className="w-3 h-3 text-green-400" />}
         {isError && <X className="w-3 h-3 text-red-400" />}
