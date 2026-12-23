@@ -298,6 +298,15 @@ export async function createWindow(): Promise<void> {
   }
 }
 
+/** Hides Ally if it can be seen, otherwise brings it back. A minimized window still counts as visible to Windows. */
+function toggleFromTray(): void {
+  if (!win) return;
+  if (win.isVisible() && !win.isMinimized()) { win.hide(); return; }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
 export function createTray() {
   // Use the allay.png icon for the tray
   const iconPath = path.join(__dirname, '../assets/allay.png');
@@ -318,15 +327,8 @@ export function createTray() {
       }
     },
     {
-      label: 'Toggle',
-      click: () => {
-        if (win?.isVisible()) {
-          win.hide();
-        } else {
-          win?.show();
-          win?.focus();
-        }
-      }
+      label: 'Hide or show (Ctrl+Shift+C)',
+      click: toggleFromTray
     },
     { type: 'separator' },
     {
@@ -367,14 +369,7 @@ export function createTray() {
   tray.setContextMenu(contextMenu);
   
   // Click on tray icon toggles window
-  tray.on('click', () => {
-    if (win?.isVisible()) {
-      win.hide();
-    } else {
-      win?.show();
-      win?.focus();
-    }
-  });
+  tray.on('click', toggleFromTray);
 }
 
 function ensureWindowOnScreen(x: number, y: number, width: number, height: number): { x: number, y: number } {

@@ -111,6 +111,19 @@ describe('native and floating surface coordinator', () => {
     await vi.advanceTimersByTimeAsync(5001);await rejected;
     expect(f.socket.write.mock.calls.filter(([line])=>String(line).startsWith('STUDY '))).toHaveLength(2);
   });
+  it('hides and shows the window when no notch is running', () => {
+    const shown = fixture(true);
+    shown.coordinator.toggle();
+    expect(shown.win.hide).toHaveBeenCalledOnce();
+    expect(shown.win.show).not.toHaveBeenCalled();
+    const minimized = fixture(true);
+    minimized.win.isMinimized = () => true;
+    minimized.coordinator.toggle();
+    expect(minimized.win.hide).not.toHaveBeenCalled();
+    expect(minimized.win.restore).toHaveBeenCalledOnce();
+    expect(minimized.win.focus).toHaveBeenCalledOnce();
+  });
+
   it('toggles between notch and focused window, waiting for native visibility before hiding', () => {
     const f = fixture(true); f.connect(); f.socket.write.mockClear();
     f.coordinator.toggle();
