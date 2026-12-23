@@ -13,7 +13,7 @@ function fixture() {
   };
   const workers=new Workers(deps);
   const tools=()=>[...workers.tools(),...chatTools({
-    index:{refresh:async()=>{},get:()=>({title:'Map',cwd:process.cwd()})} as any,load:async()=>({messages:[]}),open:()=>{},
+    index:{find: async ()=>({title:'Map',cwd:process.cwd()})} as any,load:async()=>({messages:[]}),open:()=>{},
     send:async(target,prompt,opts)=>({status:'still_running',reply:'',worker:await workers.launch({provider:target.provider,cwd:process.cwd(),sessionId:target.id,prompt,model:opts.model,reasoningEffort:opts.reasoningEffort},opts,opts.wait,opts.timeoutMs)})
   })];
   const call=async(name:string,args:any,caller='codex:parent')=>{

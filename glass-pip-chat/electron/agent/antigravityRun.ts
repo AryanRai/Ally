@@ -295,7 +295,8 @@ export function runAntigravityLsTurn(
 
       if (finished || stopped) return;
 
-      if (!testOpts.disableStream) {
+      // Subscribing makes the hub send the whole chat first. For a long chat, polling is quicker.
+      if (!testOpts.disableStream && baselineStepCount < 2000) {
         teardownStream = subscribeAntigravityAgentState(conn, cascadeId, () => wake());
       }
 

@@ -223,4 +223,22 @@ describe('runAntigravityLsTurn', () => {
     expect(done?.kind).toBe('done');
     if (done?.kind === 'done') expect(done.stopped).toBe(true);
   });
+
+  it('does not subscribe to a long chat, whose first update would be the whole chat', async () => {
+    const methods: string[] = [];
+    let polls = 0;
+    const conn = await startMockLs((method, _body, res) => {
+      methods.push(method);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (method === 'GetAllCascadeTrajectories') res.end(JSON.stringify({ trajectorySummaries: { long: { status: 'CASCADE_RUN_STATUS_IDLE', stepCount: ++polls === 1 ? 16834 : 16836 } } }));
+      else if (method === 'GetCascadeTrajectorySteps') res.end(JSON.stringify({ steps: [{ type: 'CORTEX_STEP_TYPE_USER_INPUT' }, { type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', plannerResponse: { response: 'New reply' } }] }));
+      else res.end('{}');
+    });
+    const events: AgentEvent[] = [];
+    await new Promise<void>(resolve => {
+      runAntigravityLsTurn({ provider: 'antigravity', prompt: 'hi', sessionId: 'long', permission: 'readonly' } as any, e => { events.push(e); if (e.kind === 'done') resolve(); }, conn, { pollMs: 5 });
+    });
+    expect(events.filter(e => e.kind === 'text')).toEqual([{ kind: 'text', text: 'New reply' }]);
+    expect(methods).not.toContain('StreamAgentStateUpdates');
+  });
 });

@@ -61,8 +61,7 @@ const asString = (v: unknown, name: string, max = 20_000): string => {
 const clampInt = (v: unknown, def: number, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : def);
 
 async function findChat(deps: ToolDeps, provider: AgentProvider, id: string): Promise<IndexedChat> {
-  await deps.index.refresh();
-  let chat = deps.index.get(provider, id) ?? (await deps.index.refresh(true), deps.index.get(provider, id));
+  let chat = await deps.index.find(provider, id);
   if (!chat && provider === 'codex') {
     // Not in thread/list (too old, or paginated session listed under a different ID).
     // Fall back to thread/read directly — it can fetch any thread by ID.
@@ -151,7 +150,7 @@ export function chatTools(deps: ToolDeps): ToolDef[] {
         const { messages } = await deps.load(provider, id);
         const last = messages.slice(-clampInt(args.last, 12, 1, 60));
         const maxChars = clampInt(args.max_chars, 8000, 500, 30_000);
-        let out = `"${chat.title}" (${provider}, ${folderName(chat.cwd)}, ${messages.length} messages, updated ${ago(chat.updatedAt)})\n\n`;
+        let out = `"${chat.title}" (${provider}, ${folderName(chat.cwd)}, ${messages.length} messages, updated ${ago(Math.max(chat.updatedAt, last.at(-1)?.timestamp ?? 0))})\n\n`;
         const body = last.map(m => `${m.role === 'user' ? 'User' : 'Assistant'} (${new Date(m.timestamp).toLocaleString()}):\n${m.content.trim()}`).join('\n\n');
         out += body.length > maxChars ? `…${body.slice(body.length - maxChars)}` : body;
         return text(out);

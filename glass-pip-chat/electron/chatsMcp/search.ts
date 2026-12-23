@@ -165,6 +165,15 @@ export class ChatIndex {
       .map(({ c, score }) => ({ provider: c.provider, id: c.id, title: c.title, folder: c.cwd, updatedAt: c.updatedAt, score: Math.round(score * 10) / 10, snippet: snippet(c, q) }));
   }
 
+  /** One chat's title and folder. Never waits for the index: with gigabytes of transcripts that takes minutes. */
+  async find(provider: AgentProvider, id: string): Promise<IndexedChat | undefined> {
+    const known = this.get(provider, id);
+    if (known) return known;
+    const s = (await this.loaders.list(provider, this.perProvider)).find(c => c.id === id);
+    // Not stored: the next refresh still has to read its text.
+    return s && { provider, id, title: s.title, cwd: s.cwd, updatedAt: s.updatedAt, raw: '', text: '' };
+  }
+
   get(provider: AgentProvider, id: string): IndexedChat | undefined {
     return this.chats.get(`${provider}:${id}`);
   }

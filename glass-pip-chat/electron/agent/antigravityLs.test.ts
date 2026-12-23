@@ -2,7 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildAutoAcceptInteraction,
   cancelAntigravityCascade,
@@ -12,6 +12,7 @@ import {
   extractAntigravityStepThinking,
   listAntigravityLsModels,
   findAntigravityDesktopHub,
+  getAntigravityCascadeSteps,
   sendAntigravityMessage,
   startAntigravityCascade,
   subscribeAntigravityAgentState,
@@ -49,8 +50,10 @@ async function startMockLs(
 
 describe('antigravityLs parsers & helpers', () => {
   it('detects when LS ignores startIndex and returns from 0', () => {
-    expect(detectApiStartIndex(10, 10, 50)).toBe(50);
-    expect(detectApiStartIndex(60, 10, 50)).toBe(0);
+    expect(detectApiStartIndex(10, 50, 60)).toBe(50);
+    expect(detectApiStartIndex(60, 50, 60)).toBe(0);
+    // Two more steps arrived between counting them and asking for them
+    expect(detectApiStartIndex(12, 50, 60)).toBe(50);
   });
 
   it('extracts text and thinking from Antigravity steps', () => {
@@ -161,22 +164,28 @@ describe('antigravityLs Connect-RPC client', () => {
     }
   });
 
-  it('parses Connect 5-byte envelope frames from StreamAgentStateUpdates', async () => {
+  it('reports each update without keeping it, wherever the pieces are cut', async () => {
     const conn = await startMockLs((method, _body, _req, res) => {
       expect(method).toBe('StreamAgentStateUpdates');
+      const end = encodeConnectEnvelope({}); end[0] = 2;
+      const all = Buffer.concat([encodeConnectEnvelope({ chat: 'x'.repeat(5000) }), Buffer.alloc(5), encodeConnectEnvelope({ update: 1 }), end]);
       res.writeHead(200, { 'Content-Type': 'application/connect+json' });
-      res.write(encodeConnectEnvelope({ update: { status: 'RUNNING', stepCount: 3 } }));
-      res.end();
+      let at = 0;
+      const next = () => { if (at >= all.length) return res.end(); res.write(all.subarray(at, at += 7)); setImmediate(next); };
+      next();
     });
+    let updates = 0;
+    const stop = subscribeAntigravityAgentState(conn, 'casc-stream', () => { updates++; });
+    await vi.waitFor(() => expect(updates).toBe(3), 5000);
+    await new Promise(r => setTimeout(r, 50));
+    stop();
+    expect(updates).toBe(3);
+  });
 
-    const frames: any[] = [];
-    await new Promise<void>(resolve => {
-      const stop = subscribeAntigravityAgentState(conn, 'casc-stream', frame => {
-        frames.push(frame);
-        stop();
-        resolve();
-      });
-    });
-    expect(frames).toEqual([{ status: 'RUNNING', stepCount: 3 }]);
+  it('asks only for the steps after the offset', async () => {
+    let asked: any;
+    const conn = await startMockLs((_method, body, _req, res) => { asked = body; res.writeHead(200); res.end(JSON.stringify({ steps: [{ type: 'new' }] })); });
+    expect(await getAntigravityCascadeSteps(conn, 'casc', 16834, 16835)).toEqual({ steps: [{ type: 'new' }], apiStartedAt: 16834 });
+    expect(asked).toMatchObject({ cascadeId: 'casc', stepOffset: 16834 });
   });
 });
