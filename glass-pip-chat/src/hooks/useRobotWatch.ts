@@ -5,6 +5,9 @@ const TICK_MS = 200;
 const FOLLOW_MS = 1000;
 const FIND_MS = 4000;
 const LIST_MS = 60_000;
+const VIDEO_MS = 3000;
+/** A video that takes longer than this to be made is not waited for */
+const VIDEO_WAIT_MS = 10 * 60_000;
 export const ROBOT_SPEEDS = [1, 2, 4];
 
 export interface RobotWatch {
@@ -89,7 +92,7 @@ export function useRobotWatch(): RobotWatch {
     const streams = next.source === 'live' && !next.ended;
     setFeed(next); setVideoUrl(undefined); setPictureUrl(undefined);
     setNow(play && !streams ? 0 : next.duration); setPlaying(play || streams);
-    if (next.source === 'live') void showPicture(id);
+    if (next.source === 'live') { void showPicture(id); return; }
     // The steps can start before the camera has loaded
     void api.video(id).then(bytes => {
       if (bytes && mine === request.current) setVideoUrl(URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'video/mp4' })));
@@ -123,6 +126,22 @@ export function useRobotWatch(): RobotWatch {
     return () => { over = true; clearInterval(timer); };
   }, [api, liveIds]);
 
+  // A live run becomes a video a little after it ends
+  const awaited = feed?.source === 'live' && feed.ended && (feed.filming || feed.video) && !videoUrl ? feed.id : undefined;
+  useEffect(() => {
+    if (!awaited || !api) return;
+    let over = false;
+    const since = Date.now();
+    const look = () => void api.video(awaited).catch(() => null).then(bytes => {
+      if (over) return;
+      if (bytes) setVideoUrl(URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'video/mp4' })));
+      if (bytes || Date.now() - since > VIDEO_WAIT_MS) { over = true; clearInterval(timer); setFeed(old => old?.id === awaited ? { ...old, filming: false, video: undefined } : old); }
+    });
+    const timer = setInterval(look, VIDEO_MS);
+    look();
+    return () => { over = true; clearInterval(timer); };
+  }, [awaited, api]);
+
   const duration = feed?.duration ?? 0;
   const streaming = feed?.source === 'live' && !feed.ended;
   const id = feed?.id;
@@ -136,11 +155,14 @@ export function useRobotWatch(): RobotWatch {
         const more = await api.more(id, offset.current);
         if (over) return;
         offset.current = more.offset;
-        setFeed(old => old?.id !== id ? old : {
-          ...old, live: more.live, ended: !!more.end, ok: more.end?.ok ?? old.ok, duration: Math.max(old.duration, more.last),
+        // A machine that went away never says that it is over; its video says so
+        const ended = !!more.end || (!more.live && !!more.video);
+        // Nothing new: leave the window alone
+        setFeed(old => old?.id !== id || (!more.events.length && !more.poses.length && !ended && more.live === old.live && more.filming === old.filming && more.last <= old.duration) ? old : {
+          ...old, live: more.live, filming: more.filming, video: more.video, ended, ok: more.end?.ok ?? old.ok, duration: Math.max(old.duration, more.last),
           events: more.events.length ? [...old.events, ...more.events] : old.events, poses: more.poses.length ? [...old.poses, ...more.poses] : old.poses,
         });
-        await showPicture(id);
+        if (!more.filming || ended) await showPicture(id);
       } catch { /* The drive or file is away for a moment; the next look tries again */ } finally { busy = false; }
     }, FOLLOW_MS);
     return () => { over = true; clearInterval(timer); };

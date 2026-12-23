@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('electron', () => ({ app: {}, dialog: {}, ipcMain: {} }));
 import { floorInPicture, parseFeed, viewAt } from './feed';
-import { listFeeds, readFeed, readMore, readPicture, readVideo } from './index';
+import { listFeeds, readClips, readFeed, readMore, readPicture, readVideo } from './index';
 import { startFeeder } from './feeder';
 
 const line = (row: object) => JSON.stringify(row);
@@ -115,6 +115,38 @@ describe('live runs', () => {
     const first = await readPicture(folder, 'r', undefined);
     expect(Buffer.from(first!.bytes).toString()).toBe('a');
     expect(await readPicture(folder, 'r', first!.at)).toBeNull();
+  });
+
+  const clip = (...frames: [number, string][]) => JSON.stringify({ t: frames.map(f => f[0]), size: frames.map(f => f[1].length) }) + '\n' + frames.map(f => f[1]).join('');
+
+  it('sends only the newest seconds of the camera, each clip once, and survives a damaged one', async () => {
+    await fs.writeFile(path.join(folder, 'r.robot.jsonl'), line(live) + '\n');
+    expect(await readClips(folder, 'r', 0)).toBeNull();
+    const dir = path.join(folder, 'r.clips');
+    await fs.mkdir(dir);
+    for (let i = 1; i <= 5; i++) await fs.writeFile(path.join(dir, `clip-00000${i}`), i === 4 ? 'cut' : clip([i, `a${i}`], [i + 0.5, `bb${i}`]));
+    await fs.writeFile(path.join(dir, 'clip-000006.part'), 'half');
+    const first = (await readClips(folder, 'r', 0))!;
+    expect(first.last).toBe(5);
+    expect(first.frames.map(f => [f.t, Buffer.from(f.jpeg).toString()])).toEqual([[3, 'a3'], [3.5, 'bb3'], [5, 'a5'], [5.5, 'bb5']]);
+    expect(await readClips(folder, 'r', first.last)).toBeNull();
+    await expect(readClips(folder, '../r', 0)).rejects.toThrow('no longer in the folder');
+  });
+
+  it('knows that a video is being made, then opens it', async () => {
+    const file = path.join(folder, 'r.robot.jsonl');
+    await fs.writeFile(file, line(live) + '\n' + step(1, 'one'));
+    await fs.mkdir(path.join(folder, 'r.clips'));
+    expect(await readFeed(folder, 'r')).toMatchObject({ filming: true, video: undefined, ended: false });
+    expect(await readMore(folder, 'r', 0)).toMatchObject({ filming: true });
+    expect(await readVideo(folder, 'r')).toBeNull();
+    await fs.writeFile(path.join(folder, 'r.mp4'), 'abc');
+    expect((await readVideo(folder, 'r'))?.length).toBe(3);
+    expect(await readFeed(folder, 'r')).toMatchObject({ filming: false, video: 'r.mp4', live: true, ended: false });
+    expect(await readMore(folder, 'r', 0)).toMatchObject({ filming: false, video: 'r.mp4' });
+    const old = new Date(Date.now() - 700_000);
+    await fs.utimes(file, old, old);
+    expect(await readFeed(folder, 'r')).toMatchObject({ live: false, ended: true });
   });
 
   it('shows that the model is thinking until it answers', () => {

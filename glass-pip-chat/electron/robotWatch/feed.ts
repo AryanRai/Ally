@@ -49,12 +49,16 @@ export interface RobotFeedInfo {
   ended?: boolean;
   /** When its file last changed */
   updatedAt?: number;
+  /** Its camera is being saved; the video can be opened once the run is over */
+  filming?: boolean;
 }
 
 export interface RobotRows { events: RobotEvent[]; poses: RobotPose[]; end?: { ok?: boolean }; last: number }
 export interface RobotFeed extends RobotFeedInfo { events: RobotEvent[]; poses: RobotPose[] }
 /** What a live run added since `offset` bytes */
-export interface RobotMore extends RobotRows { offset: number; live: boolean }
+export interface RobotMore extends RobotRows { offset: number; live: boolean; filming: boolean; video?: string }
+/** The newest seconds of a live camera. `last` is what to ask from next time. */
+export interface RobotClips { last: number; frames: { t: number; jpeg: Uint8Array }[] }
 
 const MAX_ROWS = 50_000;
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

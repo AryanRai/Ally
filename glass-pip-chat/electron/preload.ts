@@ -289,7 +289,7 @@ const pipAPI = {
       ipcRenderer.on('agent:selection', handler);
       return () => { ipcRenderer.removeListener('agent:selection', handler); };
     },
-    loadSession: (provider: 'claude' | 'codex', id: string, revision?: string) => ipcRenderer.invoke('agent:loadSession', provider, id, revision),
+    loadSession: (provider: 'claude' | 'codex', id: string, revision?: string, changesOnly?: boolean) => ipcRenderer.invoke('agent:loadSession', provider, id, revision, changesOnly),
     liveStudyReply: (key: string) => ipcRenderer.invoke('agent:liveStudyReply', key),
     onLiveStudyReply: (callback: (reply: import('./watch/liveStudyReply').LiveStudyReply) => void) => {
       const handler = (_: unknown, reply: import('./watch/liveStudyReply').LiveStudyReply) => callback(reply);
@@ -330,6 +330,7 @@ const pipAPI = {
     live: () => ipcRenderer.invoke('robotWatch:live'),
     more: (id: string, offset: number) => ipcRenderer.invoke('robotWatch:more', id, offset),
     picture: (id: string, shown?: number) => ipcRenderer.invoke('robotWatch:picture', id, shown),
+    clips: (id: string, after: number) => ipcRenderer.invoke('robotWatch:clips', id, after),
     onShow: (callback: (id: string) => void) => {
       const handler = (_: unknown, id: string) => callback(id);
       ipcRenderer.on('robotWatch:show', handler);

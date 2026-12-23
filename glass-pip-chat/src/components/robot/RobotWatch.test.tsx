@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useChats } from '@/hooks/useChats';
@@ -19,17 +20,19 @@ const feed = {
 };
 /** The same wiring as the app: runs are rows in the chat list, and a robot chat shows its run. */
 function Harness() {
+  const [size, setSize] = useState(0);
   const watch = useRobotWatch();
   const chats = useChats();
   const robot = useRobotChats(chats, watch, chats.select);
   return <>
     <h1>{chats.activeChat?.title}</h1>
     <button onClick={robot.leave}>Leave</button>
+    <button onClick={() => setSize(1)}>Resize</button>
     <button onClick={() => robot.remove(chats.activeChat!.id)}>Delete run</button>
     <ChatSidebar chats={chats.chats} activeChat={chats.activeChat?.id ?? null} robotRuns={robot.runs} liveRobots={watch.live} onOpenRobot={robot.watch} openingRobot={watch.loading} onChatSelect={chats.select}
       onChatDelete={robot.remove} onChatCreate={vi.fn()} onChatRename={vi.fn()} isCollapsed={false} onToggleCollapse={vi.fn()} theme="dark" platform="win32" />
     <RobotLive issue={watch.openIssue} onDismissIssue={watch.dismissIssue} runs={robot.waiting} onOpen={robot.watch} onDismiss={robot.hide} />
-    {chats.activeChat?.robot && <RobotView watch={watch} ready={robot.ready} compact onPicked={robot.show} />}
+    {chats.activeChat?.robot && <RobotView key={size} watch={watch} ready={robot.ready} compact onPicked={robot.show} />}
   </>;
 }
 /** A run or robot chat in the chat list */
@@ -48,7 +51,7 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   window.pip = { robotWatch: { list: async () => ({ folder: 'D:/x', feeds: [feed] }), open: vi.fn(async () => feed), video: async () => null, chooseFolder: vi.fn(), onShow: (cb: (id: string) => void) => { shown = cb; return () => {}; } } } as any;
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); window.pip = original; });
+afterEach(() => { cleanup(); vi.advanceTimersByTime(100); vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); window.pip = original; });
 
 async function start() {
   render(<Harness />);
@@ -182,6 +185,105 @@ describe('a live run', () => {
     const asked = vi.mocked(window.pip!.robotWatch!.more).mock.calls.length;
     await wait(5000);
     expect(window.pip!.robotWatch!.more).toHaveBeenCalledTimes(asked);
+  });
+
+  let draw: ReturnType<typeof vi.fn>, video: Uint8Array | null, n: number;
+  /** A run with a camera: clip `n` holds second n */
+  function film() {
+    draw = vi.fn(); video = null; n = 0;
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 640, height: 360, close() {} })));
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: draw } as any);
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+    URL.createObjectURL = vi.fn(() => 'blob:x'); URL.revokeObjectURL = vi.fn();
+    const second = (from: number) => Array.from({ length: 8 }, (_, i) => ({ t: from + i / 8, jpeg: new Uint8Array(1) }));
+    Object.assign(window.pip!.robotWatch!, { clips: vi.fn(async (_: string, after: number) => (n > after ? { last: n, frames: second(n) } : null)), video: vi.fn(async () => video) });
+    more = { ...more, filming: true };
+  }
+  async function watch() {
+    render(<Harness />);
+    await flush();
+    fireEvent.click(row('House search')[0]);
+    await flush();
+  }
+
+  it('plays the live camera, and the whole video once it is over', async () => {
+    film();
+    render(<Harness />);
+    await flush();
+    fireEvent.click(screen.getByText('Watch'));
+    await flush();
+    expect(view()).toHaveTextContent('No picture yet');
+    for (n = 1; n < 8; n++) await wait(1000);
+    expect(screen.getByRole('img', { name: 'Live robot camera' })).toBeVisible();
+    expect(view()).not.toHaveTextContent('No picture yet');
+    expect(draw.mock.calls.length).toBeGreaterThan(30);
+    fireEvent.click(screen.getByLabelText('Pause'));
+    const drawn = draw.mock.calls.length;
+    await wait(2000);
+    expect(draw.mock.calls.length - drawn).toBeLessThan(2);
+    expect(view()).toHaveTextContent('You can watch it all when the run ends');
+    more = { ...more, last: 12, live: false, end: { ok: true } };
+    await wait(1100);
+    expect(view()).toHaveTextContent('Making the video');
+    video = new Uint8Array(3);
+    await wait(3100);
+    expect(screen.getByLabelText('Robot head camera')).toHaveAttribute('src', 'blob:x');
+    expect(view()).not.toHaveTextContent('Making the video');
+  });
+
+  it('shows the video when the run ended and the video was made between two looks', async () => {
+    film();
+    await watch();
+    video = new Uint8Array(3);
+    more = { ...more, last: 12, live: false, filming: false, video: 'live-1.mp4', end: { ok: true } };
+    await wait(1100);
+    expect(screen.getByLabelText('Robot head camera')).toBeInTheDocument();
+    expect(view()).toHaveTextContent('Finished');
+  });
+
+  it('shows the video of a run whose machine went away without a word', async () => {
+    film();
+    await watch();
+    more = { ...more, live: false };
+    await wait(1100);
+    expect(view()).toHaveTextContent('No signal');
+    video = new Uint8Array(3);
+    more = { ...more, filming: false, video: 'live-1.mp4' };
+    await wait(1100);
+    expect(screen.getByLabelText('Robot head camera')).toBeInTheDocument();
+    expect(view()).not.toHaveTextContent('No signal');
+  });
+
+  it('keeps the paused picture when the window changes size', async () => {
+    film();
+    await watch();
+    for (n = 1; n < 6; n++) await wait(1000);
+    fireEvent.click(screen.getByLabelText('Pause'));
+    await flush();
+    const drawn = draw.mock.calls.length;
+    fireEvent.click(screen.getByText('Resize'));
+    await flush();
+    expect(draw.mock.calls.length).toBe(drawn + 1);
+    expect(screen.getByRole('img', { name: 'Live robot camera' })).toBeVisible();
+    expect(view()).toHaveTextContent('You can watch it all when the run ends');
+  });
+
+  it('stays on the last picture when the steps go on after the video', async () => {
+    film();
+    video = new Uint8Array(3);
+    const play = vi.mocked(HTMLMediaElement.prototype.play);
+    vi.spyOn(HTMLMediaElement.prototype, 'duration', 'get').mockReturnValue(3);
+    vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockReturnValue(true);
+    window.pip!.robotWatch!.open = vi.fn(async () => ({ ...run, live: false, ended: true, filming: false, video: 'live-1.mp4' })) as any;
+    await watch();
+    await wait(2000);
+    expect(play).toHaveBeenCalled();
+    await wait(1500);
+    play.mockClear();
+    await wait(1000);
+    expect(play).not.toHaveBeenCalled();
+    expect(screen.getByLabelText<HTMLVideoElement>('Robot head camera').currentTime).toBe(3);
   });
 
   it('can be hidden, and says when the signal is lost', async () => {
