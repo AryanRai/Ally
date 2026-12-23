@@ -23,6 +23,8 @@ import { useWindowManagement } from '../hooks/useWindowManagement';
 import { useWindowSizing } from '../hooks/useWindowSizing';
 import ExpandedChatSurface from './chat/ExpandedChatSurface';
 import ChiefPanel from './chief/ChiefPanel';
+import { ChiefProvider } from './chief/ChiefProvider';
+import { ChiefPillInput, ChiefPillView } from './chief/ChiefPill';
 import CallScreen from './call/CallScreen';
 import { useLiveCall } from '@/hooks/useLiveCall';
 import { useContextMonitoring } from '../hooks/useContextMonitoring';
@@ -286,10 +288,11 @@ export default function GlassChatPiP() {
   const robotChats = useRobotChats(chats, robotWatch, selectChat);
   const robotView = (compact: boolean) => <RobotView watch={robotWatch} ready={robotChats.ready} compact={compact} onPicked={robotChats.show} notice={activeChat?.sendFailure?.message} />;
   // Shown in every chat and size: a robot that just went live, and Stop while Freefall works
-  const notices = <><RobotLive issue={robot ? '' : robotWatch.openIssue} onDismissIssue={robotWatch.dismissIssue} runs={robotChats.waiting} onOpen={robotChats.watch} onDismiss={robotChats.hide} /><FreefallRunning /><PerceptionBar onlyRunning perception={perception} chat={activeChat} onOpenSession={() => openMeetingChat()} /></>;
+  const notices = <><RobotLive issue={robot ? '' : robotWatch.openIssue} onDismissIssue={robotWatch.dismissIssue} runs={robotChats.waiting} onOpen={id => { setChiefOpen(false); robotChats.watch(id); }} onDismiss={robotChats.hide} /><FreefallRunning /><PerceptionBar onlyRunning perception={perception} chat={activeChat} onOpenSession={() => openMeetingChat()} /></>;
   useEffect(() => setChiefOpen(false), [activeChat?.id]);
   const robotBack = <GlassIconButton onClick={robotChats.leave} aria-label="Back to your last chat" title="Back to your last chat" className="!size-7"><RobotIcon name="back" /></GlassIconButton>;
   useEffect(() => window.pip?.onReplyOpen?.(notice => {
+    setChiefOpen(false);
     if (notice.chatId && chats.getChat(notice.chatId)) selectChat(notice.chatId);
     else if (notice.session) { speech.resetTTSQueue(); void conversation.openSession(notice.session); }
   }), [chats, conversation]);
@@ -327,12 +330,16 @@ export default function GlassChatPiP() {
   useEffect(() => window.pip?.onToggleSpeech(() => setShowSpeechControls(prev => !prev)), []);
 
   const openMeetingChat = () => {
+    setChiefOpen(false);
     const session = perception.status?.session;
     if (!session) return;
     const linked = chats.chats.find(chat => chat.agent?.provider === session.provider && chat.agent.sessionId === session.sessionId);
     if (linked) selectChat(linked.id);
     else void conversation.openSession({ id: session.sessionId, provider: session.provider, title: session.title, cwd: session.cwd, updatedAt: Date.now() });
   };
+
+  // The selection tools and the picture belong to the chat, so show it while circling
+  useEffect(() => window.pip?.circle?.onSelection?.(s => { if (s.active) setChiefOpen(false); }), []);
 
   // Circle to Ask: the overlay hands back a cropped screenshot + prompt
   // (a new circle interrupts a reply in progress, like voice barge-in)
@@ -342,6 +349,7 @@ export default function GlassChatPiP() {
   circleTarget.current = { chatId: activeChat?.id, agent: activeChat?.agent, tutor };
   useEffect(() => window.pip?.circle.onAsk(async ({ imagePath, thumbnail, prompt, chatId, tutorCaptureId, attachOnly }) => {
     if (chatId && circleTarget.current.chatId !== chatId) return;
+    setChiefOpen(false);
     if (attachOnly && tutorCaptureId && chatId) {
       await circleTarget.current.tutor.attach(tutorCaptureId, chatId);
       (document.getElementById('quick-input') ?? inputRef.current)?.focus();
@@ -365,6 +373,7 @@ export default function GlassChatPiP() {
 
   // Switching the selected chat leaves each originating run intact.
   useEffect(() => window.pip?.chatsMcp?.onOpenChat(req => {
+    setChiefOpen(false);
     void conversationRef.current.openSession({ provider: req.provider, id: req.sessionId, title: req.title, cwd: req.cwd, updatedAt: Date.now() });
   }), []);
 
@@ -411,13 +420,16 @@ export default function GlassChatPiP() {
   if ((inCall && !callOpen) || callProblem) collapsedHeight += 32;
   if (showModelSelector) collapsedHeight = Math.max(collapsedHeight, 440);
   if (showSettings) collapsedHeight = Math.max(collapsedHeight, 600);
+  // End and Mute sit below the pill
+  const callInPill = callOpen && state.collapsed;
+  if (callInPill) collapsedHeight = Math.max(collapsedHeight, 560);
 
   const sidebarWidth = state.collapsed ? 0 : sidebarCollapsed ? SIDEBAR_WIDTH.collapsed : SIDEBAR_WIDTH.expanded;
   const contentWidth = Math.min(
     manualSize ? manualSize.width - padding * 2 : state.collapsed ? COLLAPSED.widthBySize[state.size] ?? 360 : sizePx[state.size].w + sidebarWidth,
     MAX_CONTENT.width - padding * 2,
   );
-  const contentHeight = manualSize ? manualSize.height - padding * 2 : Math.min(state.collapsed ? collapsedHeight : sizePx[state.size].h, MAX_CONTENT.height - padding * 2);
+  const contentHeight = manualSize && !(callInPill && manualSize.height < 560) ? manualSize.height - padding * 2 : Math.min(state.collapsed ? collapsedHeight : sizePx[state.size].h, MAX_CONTENT.height - padding * 2);
 
   // The expanded sidebar doesn't fit next to the largest chat area
   useEffect(() => {
@@ -462,6 +474,7 @@ export default function GlassChatPiP() {
   };
 
   return (
+    <ChiefProvider active={chiefOpen} talking={talk.on}>
     <motion.div
       className={cn(
         'fixed bg-transparent flex items-center justify-center',
@@ -547,9 +560,9 @@ export default function GlassChatPiP() {
             <div className="absolute inset-0 z-20 bg-[#0c0c0d]">
               <ChiefPanel talk={{ on: talk.on, listening, toggle: () => void talk.toggle() }}
                 robots={robotWatch.available ? { runs: robotWatch.feeds, folder: robotWatch.folder, issue: robotWatch.issue || robotWatch.liveIssue, onOpen: id => { setChiefOpen(false); robotChats.watch(id); }, onChooseFolder: () => void robotWatch.chooseFolder() } : undefined}
-                meeting={perception.available && <PerceptionBar perception={perception} chat={activeChat} onOpenSession={() => { setChiefOpen(false); openMeetingChat(); }} />}
+                meeting={perception.available && <PerceptionBar perception={perception} chat={activeChat} onOpenSession={openMeetingChat} />}
                 orbToChat={talk.toChat} onOrbToChat={talk.setToChat}
-                inCall={inCall} onClose={() => setChiefOpen(false)} onCall={startCall}
+                inCall={inCall} onClose={() => setChiefOpen(false)} onCollapse={toggleCollapse} onCall={startCall}
                 onOpenChat={(provider, id) => {
                   setChiefOpen(false);
                   const saved = chats.chats.find(c => c.agent?.provider === provider && (c.agent.sessionId === id || c.agent.originalSessionId === id));
@@ -565,13 +578,15 @@ export default function GlassChatPiP() {
               'relative z-10 flex min-h-[44px] cursor-grab items-center gap-2 border-b border-border bg-black/20 px-2.5 py-2 active:cursor-grabbing',
               state.collapsed && 'flex-col items-stretch gap-2 border-b-0 pb-3'
             )}
-            style={{ WebkitAppRegion: state.collapsed ? 'no-drag' : 'drag', userSelect: 'none' } as React.CSSProperties}
+            // No drag strip under the Chief page: its buttons are here, and a drag strip ignores what is on top
+            style={{ WebkitAppRegion: state.collapsed ? 'no-drag' : chiefOpen ? undefined : 'drag', userSelect: 'none' } as React.CSSProperties}
             title={state.collapsed ? '' : 'Drag to move window'}
           >
             {state.collapsed ? (
               <CollapsedHeader
                 readerChatId={activeChat?.id}
                 onOpenAgent={async row => {
+                  setChiefOpen(false);
                   const sessionId = row.sessionId ?? row.id.replace(/^(codex|claude|antigravity|grok):/, '');
                   const saved = chats.chats.find(c => c.agent?.provider === row.provider && (c.agent.sessionId === sessionId || c.agent.originalSessionId === sessionId));
                   if (saved) selectChat(saved.id);
@@ -617,17 +632,20 @@ export default function GlassChatPiP() {
                 currentQuestion={liveStudy?.question}
                 liveResponseId={liveStudy?.id}
                 responseSegments={currentResponse ? streamingSegments : undefined}
-                meetingControls={<MessageQueueStack chatId={activeChat?.agent?.sessionId ? `${activeChat.agent.provider}:${activeChat.agent.sessionId}` : undefined} />}
+                meetingControls={!chiefOpen && <MessageQueueStack chatId={activeChat?.agent?.sessionId ? `${activeChat.agent.provider}:${activeChat.agent.sessionId}` : undefined} />}
                 drawingControls={<><CircleSelectionControls /><VisualTutorControls compact tutor={tutor} disabled={!activeChat || activeIsWorking || externalWorking} /></>}
                 screenAutoAttach={screenAutoAttach}
                 onScreenAutoAttachToggle={() => setScreenAutoAttach(value => !value)}
                 onClipboardAutoAttachToggle={() => context.setContextToggleEnabled(!context.contextToggleEnabled)}
-                robotRun={robot && {
+                page={chiefOpen ? {
+                  title: <ChiefPillInput />,
+                  view: <ChiefPillView talk={{ on: talk.on, listening, toggle: () => void talk.toggle() }} onCall={() => startCall(false)} onExpand={toggleCollapse} onBack={() => setChiefOpen(false)} />,
+                } : robot && {
                   title: <>{robotBack}<span className="min-w-0 flex-1 truncate text-[13px]" title={activeChat?.title}>{activeChat?.title}</span></>,
                   view: robotView(true),
                 }}
                 notice={notices}
-                onOpenChief={window.pip?.chief && (() => { setChiefOpen(true); toggleCollapse(); })}
+                onOpenChief={window.pip?.chief && (() => setChiefOpen(true))}
                 currentModel={conversation.model}
                 showModelSelector={showModelSelector}
                 onModelSelectorToggle={() => setShowModelSelector(s => !s)}
@@ -810,5 +828,6 @@ export default function GlassChatPiP() {
         onSettingsChange={updates => settingsManager.updateSettings(updates)}
       />
     </motion.div>
+    </ChiefProvider>
   );
 }

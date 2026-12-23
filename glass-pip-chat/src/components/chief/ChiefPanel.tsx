@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Phone, Video, X, Trash2, Clock, LoaderCircle, Hand } from 'lucide-react';
+import { SpinIcon } from '@/components/ui/spinner';
+import { Phone, Video, X, Trash2, Clock, Hand, Minimize2 } from 'lucide-react';
 import AgentPresence from '@/components/glow/AgentPresence';
 import { cn } from '@/lib/utils';
 import { EngineDot } from '@/components/EngineTag';
@@ -8,10 +8,9 @@ import { clock } from '@/components/robot/RobotSteps';
 import type { RobotFeedInfo } from '../../../electron/robotWatch/feed';
 import ChiefChat from './ChiefChat';
 import ChiefFreefall from './ChiefFreefall';
+import { useChief, type ChiefTab } from './ChiefProvider';
 
-type ChiefState = NonNullable<Awaited<ReturnType<NonNullable<NonNullable<typeof window.pip>['chief']>['state']>>>;
-type Tab = 'chat' | 'now' | 'memory' | 'soul' | 'checks' | 'settings';
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: ChiefTab; label: string }[] = [
   { id: 'chat', label: 'Chat' }, { id: 'now', label: 'Now' }, { id: 'memory', label: 'Memory' }, { id: 'soul', label: 'Soul' }, { id: 'checks', label: 'Checks' }, { id: 'settings', label: 'Settings' },
 ];
 const PROVIDER: Record<string, string> = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', grok: 'Grok' };
@@ -44,8 +43,10 @@ function Toggle({ label, hint, value, onChange }: { label: string; hint: string;
 }
 
 /** Ally as your Chief of Staff: one place to see every agent, talk it through on a call, and tune it. */
-export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall, robots, talk, meeting, orbToChat, onOrbToChat }: {
+export default function ChiefPanel({ onClose, onCollapse, onCall, onOpenChat, inCall, robots, talk, meeting, orbToChat, onOrbToChat }: {
   onClose: () => void;
+  /** Shrinks the window to the pill, still with Ally */
+  onCollapse: () => void;
   onCall: (video: boolean) => void;
   onOpenChat: (provider: string, id: string) => void;
   inCall?: boolean;
@@ -57,19 +58,7 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall, robots
   orbToChat?: boolean;
   onOrbToChat?: (on: boolean) => void;
 }) {
-  const api = window.pip?.chief;
-  const [state, setState] = useState<ChiefState | null>(null);
-  const [tab, setTab] = useState<Tab>('chat');
-  const [memory, setMemory] = useState('');
-  const [soul, setSoul] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const run = useCallback((p: Promise<ChiefState> | undefined) => { void p?.then(setState).catch(e => setError(String(e?.message ?? e))); }, []);
-  useEffect(() => {
-    if (!api) return;
-    run(api.state());
-    const t = setInterval(() => run(api.state()), 5000);
-    return () => clearInterval(t);
-  }, [api, run]);
+  const { api, state, stateError: error, run, tab, setTab, memory, setMemory, soul, setSoul } = useChief();
 
   const open = (chatId: string) => { const i = chatId.indexOf(':'); if (i > 0) onOpenChat(chatId.slice(0, i), chatId.slice(i + 1)); };
 
@@ -86,6 +75,7 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall, robots
         <div className="flex gap-1" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
           <button type="button" onClick={() => onCall(false)} aria-label="Voice call" title="Voice call" className="grid size-9 place-items-center rounded-full text-foreground/80 hover:bg-white/10"><Phone className="size-[18px]" /></button>
           <button type="button" onClick={() => onCall(true)} aria-label="Video call" title="Video call" className="grid size-9 place-items-center rounded-full text-foreground/80 hover:bg-white/10"><Video className="size-[18px]" /></button>
+          <button type="button" onClick={onCollapse} aria-label="Collapse to pill" title="Collapse to pill" className="grid size-9 place-items-center rounded-full text-foreground/60 hover:bg-white/10"><Minimize2 className="size-[18px]" /></button>
           <button type="button" onClick={onClose} aria-label="Close" title="Back to chats" className="grid size-9 place-items-center rounded-full text-foreground/60 hover:bg-white/10"><X className="size-[18px]" /></button>
         </div>
       </header>
@@ -95,8 +85,7 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall, robots
           className={cn('rounded-full px-3 py-1 text-xs font-medium transition-colors', tab === t.id ? 'bg-white/12 text-foreground' : 'text-foreground/55 hover:text-foreground')}>{t.label}</button>)}
       </div>
 
-      {tab === 'chat' && api && <ChiefChat talk={talk} onOpenChat={open}
-        off={!state ? undefined : !state.settings.enabled ? 'Ally is switched off as Chief of Staff. Turn it on in Settings.' : !state.configured ? 'Messages use Gemini Live. Add a Google Cloud project in Settings › Voice, or set GEMINI_API_KEY on this PC.' : undefined} />}
+      {tab === 'chat' && api && <ChiefChat talk={talk} onOpenChat={open} />}
       <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4 scrollbar-thin', tab === 'chat' && api && 'hidden')}>
         {!api && <p className="text-sm text-foreground/50">The Chief of Staff runs in the Ally desktop app.</p>}
         {error && <p role="alert" className="mb-3 text-xs text-red-300">{error}</p>}
@@ -120,7 +109,7 @@ export default function ChiefPanel({ onClose, onCall, onOpenChat, inCall, robots
               <button key={`${r.provider}:${r.id}`} type="button" onClick={() => onOpenChat(r.provider, r.id)} className="flex w-full items-center gap-2.5 border-b border-white/6 px-3 py-2.5 text-left last:border-0 hover:bg-white/[0.04]">
                 <span className={cn('size-2 shrink-0 rounded-full', DOT[r.provider] ?? 'bg-white/60')} />
                 <span className="min-w-0 flex-1"><span className="block truncate text-[13px]">{r.title || 'Untitled'}</span><span className="flex min-w-0 items-center gap-1.5 truncate text-xs text-foreground/45"><EngineDot provider={r.provider} />{PROVIDER[r.provider] ?? r.provider}{r.activity ? ` · ${r.activity}` : ''}</span></span>
-                <LoaderCircle className="size-3.5 shrink-0 animate-spin text-foreground/40" />
+                <SpinIcon className="size-3.5 text-foreground/40" />
               </button>
             ))}
           </Section>
