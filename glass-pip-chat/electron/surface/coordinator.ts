@@ -265,7 +265,11 @@ export function createSurfaceCoordinator(win: BrowserWindow) {
     float,
     toggle() {
       if (capturing || win.isDestroyed()) return;
-      if (!peer) { floating = true; focusFloatingWindow(win); return; }
+      if (!peer) {
+        // No notch to go to: the same shortcut hides the window, which also pauses its animations
+        if (win.isVisible() && !win.isMinimized()) { floating = false; win.hide(); return; }
+        floating = true; focusFloatingWindow(win); return;
+      }
       if (peer && floating) { dock(); return; }
       float();
       focusFloatingWindow(win);

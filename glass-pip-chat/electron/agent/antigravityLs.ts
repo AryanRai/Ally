@@ -196,7 +196,7 @@ export function encodeConnectEnvelope(jsonBody: Record<string, unknown>): Buffer
 export function subscribeAntigravityAgentState(
   conn: Pick<AntigravityLsConnection, 'host' | 'port' | 'useTls' | 'csrfToken'>,
   conversationId: string,
-  onUpdate: (frame: any) => void,
+  onUpdate: () => void,
 ): () => void {
   let destroyed = false;
   let activeReq: http.ClientRequest | null = null;
@@ -241,22 +241,24 @@ export function subscribeAntigravityAgentState(
         return;
       }
 
-      let buffer: Buffer = Buffer.alloc(0);
+      // Only that something changed matters. The first update holds the whole chat (172 MB for a long one), so none are kept.
+      const header = Buffer.alloc(5);
+      let have = 0, left = 0;
       for await (const chunk of res) {
         if (destroyed) break;
         const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-        buffer = Buffer.concat([buffer, part]);
-        while (buffer.length >= 5) {
-          const flag = buffer[0];
-          const msgLen = buffer.readUInt32BE(1);
-          if (buffer.length < 5 + msgLen) break;
-          const msgBody = buffer.subarray(5, 5 + msgLen);
-          buffer = buffer.subarray(5 + msgLen);
-          if (flag !== CONNECT_FLAG_DATA) continue;
-          try {
-            const msg = JSON.parse(msgBody.toString('utf8'));
-            onUpdate(msg.update ?? msg);
-          } catch { /* skip malformed frame */ }
+        for (let at = 0; at < part.length;) {
+          if (have < 5) {
+            const n = part.copy(header, have, at, at + 5 - have);
+            have += n; at += n;
+            if (have < 5) break;
+            left = header.readUInt32BE(1);
+          }
+          const n = Math.min(left, part.length - at);
+          left -= n; at += n;
+          if (left) break;
+          have = 0;
+          if (header[0] === CONNECT_FLAG_DATA) onUpdate();
         }
       }
     } catch {
@@ -480,9 +482,9 @@ export async function getAntigravityCascadeStatus(
   };
 }
 
-/** Antigravity LS JSON API may ignore startIndex and return from 0. */
-export function detectApiStartIndex(stepsLength: number, expectedRange: number, requestedFrom: number): number {
-  return stepsLength > expectedRange ? 0 : requestedFrom;
+/** A hub that ignores the offset returns the whole chat, so at least `endIndex` steps. Steps added meanwhile also make the list longer than asked. */
+export function detectApiStartIndex(stepsLength: number, requestedFrom: number, endIndex: number): number {
+  return stepsLength >= endIndex ? 0 : requestedFrom;
 }
 
 export async function getAntigravityCascadeSteps(
@@ -493,15 +495,13 @@ export async function getAntigravityCascadeSteps(
 ): Promise<AntigravityStepsPage> {
   const data = await callAntigravityApi<any>(conn, 'GetCascadeTrajectorySteps', {
     cascadeId,
+    // The one current hubs follow. Without it a long chat returns every step (61 MB, 6 s) on each poll.
+    stepOffset: startIndex,
     startIndex,
     endIndex,
   }, 15000);
   const steps: any[] = Array.isArray(data?.steps) ? data.steps : [];
-  const expectedRange = Math.max(0, endIndex - startIndex);
-  return {
-    steps,
-    apiStartedAt: detectApiStartIndex(steps.length, expectedRange, startIndex),
-  };
+  return { steps, apiStartedAt: detectApiStartIndex(steps.length, startIndex, endIndex) };
 }
 
 export function extractAntigravityStepText(step: any): string | null {

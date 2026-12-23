@@ -159,6 +159,23 @@ describe('tools', () => {
     expect(unknown.content[0].text).toMatch(/not.*claim.*sent/i);
   });
 
+  it('reads and messages a chat while the index is still being built', async () => {
+    let indexing = true;
+    const never = new Promise<never>(() => {});
+    const index = new ChatIndex({
+      list: async provider => summaries.filter(s => s.provider === provider),
+      load: async (_p, id) => (indexing ? never : { messages: transcripts[id] ?? [] }),
+    });
+    void index.refresh();
+    const send = vi.fn(async () => ({ status: 'replied' as const, reply: 'ok' }));
+    const byName = Object.fromEntries(chatTools({ index, send, open: vi.fn(), load: async (_p, id) => ({ messages: transcripts[id] ?? [] }) }).map(t => [t.name, t]));
+    const chat = { provider: 'codex', chat_id: 'cx-gnss' };
+    expect((await byName.ally_read_chat.handler(chat, {})).content[0].text).toMatch(/GNSS driver debugging[\s\S]*ring buffer/);
+    await byName.ally_send_to_chat.handler({ ...chat, message: 'hi' }, {});
+    expect(send).toHaveBeenCalledOnce();
+    indexing = false;
+  });
+
   it('reads the latest messages', async () => {
     const { call } = setup();
     const r = await call('ally_read_chat', { provider: 'codex', chat_id: 'cx-gnss', last: 1 });
